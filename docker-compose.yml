@@ -1,0 +1,65 @@
+# PULIH local development infrastructure (TASK-102).
+# Services only — the three applications run natively (see README.md).
+# Credentials below are development-only defaults; real env management is TASK-103.
+# On the Monterey MacBook used for this project the services run natively
+# without a VM instead — see README "Infrastruktur lokal (TASK-102)".
+name: pulih-local
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: pulih-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pulih}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pulih_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-pulih}
+    # Host 5433: a PostgreSQL instance is already listening on 5432 on this machine.
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - pulih-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: pulih-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - pulih-net
+
+  adminer:
+    image: adminer:4
+    container_name: pulih-adminer
+    restart: unless-stopped
+    ports:
+      - "8081:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - pulih-net
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  pulih-net:
+    driver: bridge

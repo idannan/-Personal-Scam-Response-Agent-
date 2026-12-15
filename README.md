@@ -4,7 +4,7 @@ Aplikasi pendamping respons korban penipuan online — membantu mencatat
 kejadian, menyimpan bukti, dan menelusuri langkah tindak lanjut secara
 terstruktur.
 
-> Status: monorepo terinisialisasi (TASK-101) — scaffold ketiga aplikasi.
+> Status: monorepo terinisialisasi (TASK-101) dan infrastruktur lokal native (TASK-102).
 > Rincian produk dan desain berada di folder [`specs/`](specs/).
 
 ## Spesifikasi
@@ -28,6 +28,7 @@ my-pulih-app/
 │   ├── frontend/       # Next.js 14 PWA (TypeScript, Tailwind)
 │   ├── backend/        # Laravel 11 REST API (PHP >= 8.2)
 │   └── agent-service/  # FastAPI agent engine (Python 3.12)
+├── docker-compose.yml # PostgreSQL, Redis, Adminer (mesin ber-Docker)
 ├── specs/     # dokumen spesifikasi 01–06
 ├── AGENTS.md  # instruksi konteks untuk AI engineer
 └── README.md
@@ -46,3 +47,38 @@ cd apps/backend && composer install && php artisan serve
 cd apps/agent-service && python3 -m venv .venv && source .venv/bin/activate \
   && pip install -r requirements.txt && uvicorn main:app --reload --port 8000
 ```
+
+> Catatan backend: `composer install` memerlukan `--no-blocking` pada
+> Composer 2.10+ karena semua rilis Laravel 11 terblokir security
+> advisory. Flag ini hanya untuk instalasi lokal proyek ini.
+
+## Infrastruktur lokal (TASK-102)
+
+Di MacBook Air Monterey ini service dijalankan **native tanpa VM** —
+Docker Desktop/OrbStack versi sekarang mensyaratkan macOS 14+, jadi
+jalur Docker tidak bisa dipakai di sini:
+
+| Service | Cara jalan | Alamat lokal | Kredensial dev |
+|---|---|---|---|
+| PostgreSQL 18 | native (EDB, sudah terinstall) | `127.0.0.1:5432`, db `pulih` | user `pulih` / `pulih_dev` |
+| Redis 7.2.7 | native (build tarball resmi, `~/.pulih-dev/redis-bin`) | `127.0.0.1:6379` | tanpa password |
+| Adminer 6.3.2 | file PHP tunggal via MAMP PHP 8.3 | http://127.0.0.1:8081 (server `127.0.0.1:5432`) | sama dengan PostgreSQL |
+
+```bash
+# PostgreSQL (start/stop)
+sudo -u postgres /Library/PostgreSQL/18/bin/pg_ctl -D /Library/PostgreSQL/18/data -l /tmp/pg.log start
+sudo -u postgres /Library/PostgreSQL/18/bin/pg_ctl -D /Library/PostgreSQL/18/data stop
+
+# Redis (binary di ~/.pulih-dev/redis-bin, data di ~/.pulih-dev/redis)
+~/.pulih-dev/redis-bin/bin/redis-server --bind 127.0.0.1 -::1 --protected-mode yes --port 6379 --appendonly yes --daemonize yes --dir ~/.pulih-dev/redis
+~/.pulih-dev/redis-bin/bin/redis-cli shutdown   # stop
+
+# Adminer — jalankan hanya saat diperlukan (stop: Ctrl+C)
+/Applications/MAMP/bin/php/php8.3.36/bin/php -S 127.0.0.1:8081 -t ~/.pulih-dev/adminer
+```
+
+Di mesin dengan Docker yang didukung (macOS 14+), service yang sama
+bisa dijalankan lewat [`docker-compose.yml`](docker-compose.yml):
+PostgreSQL 16 di host `5433`, Redis 7 di `6379`, Adminer 4 di `8081`
+(`docker compose up -d`). Kredensial compose sama-sama dev-only;
+manajemen env yang sesungguhnya adalah TASK-103.

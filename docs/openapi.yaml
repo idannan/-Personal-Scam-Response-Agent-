@@ -1,0 +1,800 @@
+openapi: 3.0.3
+info:
+  title: PULIH API
+  version: 1.0.0
+  description: |
+    Contract-first API specification for the PULIH agentic incident
+    response platform. Derived from specs/03-SDD.md section 4 and
+    specs/04-FSD.md sections 2 and 4.
+
+    Endpoints carrying `x-status: planned` are contract placeholders for
+    work scheduled in later WBS tasks; they are not implemented yet.
+    No real credentials or PII appear in this document.
+servers:
+  - url: http://127.0.0.1:8000
+    description: Local Laravel backend (native development)
+  - url: https://api.pulih.example
+    description: Production placeholder (TASK-502)
+security:
+  - bearerAuth: []
+tags:
+  - name: Auth
+    description: JWT issuance (implementation in TASK-301)
+  - name: Reports
+    description: Incident reporting, listing and evidence retrieval
+  - name: Investigations
+    description: Real-time agent progress and HITL resumption
+paths:
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      operationId: registerUser
+      summary: Register a new account
+      description: |
+        Preliminary contract. Password must be at least 8 characters and
+        contain both letters and digits; email must be unique (FSD-01).
+        Implementation is scheduled for TASK-301.
+      x-status: planned
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Account created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: success
+                  data:
+                    $ref: '#/components/schemas/User'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      operationId: loginUser
+      summary: Obtain a bearer JWT
+      description: |
+        Preliminary contract; token lifetime and refresh behaviour are
+        finalised in TASK-301. The returned token is used as
+        `Authorization: Bearer <JWT_TOKEN>` on all protected endpoints.
+      x-status: planned
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: JWT issued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: success
+                  data:
+                    type: object
+                    properties:
+                      token:
+                        type: string
+                        description: Signed JWT, sent as a bearer credential
+                      token_type:
+                        type: string
+                        example: Bearer
+                      user:
+                        $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /api/v1/reports:
+    get:
+      tags: [Reports]
+      operationId: listReports
+      summary: List reports owned by the authenticated user
+      description: |
+        RBAC (FSD-01): only reports belonging to the token owner are
+        returned. Supports status filtering and cursor/page navigation
+        for the PWA dashboard.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/ReportStatus'
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: per_page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Paginated report list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: success
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Report'
+                  meta:
+                    $ref: '#/components/schemas/PaginationMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Reports]
+      operationId: createReport
+      summary: Create an incident report with initial evidence
+      description: |
+        Multipart upload. Backend generates the unique ticket number
+        (PLH-YYYY-NNNNN), computes a SHA-256 checksum per file, stores
+        files in isolated storage, applies PII redaction before any LLM
+        call (BR-02), sets status `submitted`, and publishes a job to the
+        Redis queue (FSD-02).
+
+        Accepted files (BR-01): JPG/PNG/WEBP up to 10 MB, PDF up to 15 MB,
+        plus DOCX and TXT. Out-of-range extensions are rejected.
+        Rate limit (BR-06): 5 reports/hour and 20 reports/day.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CreateReportRequest'
+      responses:
+        '201':
+          description: Report submitted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: success
+                  data:
+                    $ref: '#/components/schemas/ReportCreated'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/reports/{report_id}:
+    parameters:
+      - $ref: '#/components/parameters/ReportId'
+    get:
+      tags: [Reports]
+      operationId: getReport
+      summary: Get report detail, evidence and latest risk assessment
+      description: |
+        Read model for the investigation center and risk gauge (FSD-04).
+        Access is restricted to the owner or an admin (RBAC).
+      responses:
+        '200':
+          description: Report detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: success
+                  data:
+                    $ref: '#/components/schemas/ReportDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/reports/{report_id}/evidences:
+    parameters:
+      - $ref: '#/components/parameters/ReportId'
+    post:
+      tags: [Reports]
+      operationId: uploadEvidences
+      summary: Add supplementary evidence to an existing report
+      description: |
+        Used by the interactive assistant flow (FSD-07): uploading new
+        evidence bumps the report version (v1.0 to v1.1) and triggers an
+        incremental re-investigation that processes only the new files.
+        The same file constraints as createReport (BR-01) apply.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/EvidenceUploadRequest'
+      responses:
+        '201':
+          description: Evidence stored and re-investigation enqueued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: success
+                  data:
+                    type: object
+                    properties:
+                      version:
+                        type: string
+                        example: v1.1
+                      evidences:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Evidence'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /api/v1/reports/{report_id}/download:
+    parameters:
+      - $ref: '#/components/parameters/ReportId'
+    get:
+      tags: [Reports]
+      operationId: downloadReportPdf
+      summary: Download the official incident report PDF
+      description: |
+        Planned contract for FSD-06. The signed download URL is only
+        available after an approval record with status `APPROVED`
+        exists (BR-04). Implementation is scheduled for TASK-209/303.
+      x-status: planned
+      responses:
+        '200':
+          description: PDF document
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: No APPROVED approval record for this report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/investigations/{report_id}/stream:
+    parameters:
+      - $ref: '#/components/parameters/ReportId'
+      - $ref: '#/components/parameters/LastEventId'
+    get:
+      tags: [Investigations]
+      operationId: streamInvestigation
+      summary: Stream agent progress as Server-Sent Events
+      description: |
+        Requires `Accept: text/event-stream`. Each message is an
+        `event:` line followed by a JSON `data:` line. Event payload
+        schemas are described by the `x-sse-events` extension below.
+        `Last-Event-ID` allows a client to resume after a dropped stream.
+      responses:
+        '200':
+          description: Ongoing SSE stream
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-cache
+            X-Accel-Buffering:
+              schema:
+                type: string
+                example: "no"
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: SSE frames as defined by x-sse-events
+              example: |
+                event: agent_status
+                data: {"node": "Evidence_OCR_Agent", "status": "running", "message": "Mengekstrak teks dari screenshot struk..."}
+
+                event: agent_status
+                data: {"node": "Verification_Agent", "status": "completed", "threat_found": true}
+
+                event: hitl_approval_required
+                data: {"report_id": "c7a8b9d0-1234-5678-9abc-def012345678", "approval_id": "app_9981", "proposed_action": "GENERATE_REPORT_AND_BLACKLIST"}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      x-sse-events:
+        agent_status:
+          description: Emitted whenever an agent node starts, completes or fails.
+          data:
+            type: object
+            required: [node, status]
+            properties:
+              node:
+                type: string
+                example: Evidence_OCR_Agent
+              status:
+                type: string
+                enum: [running, completed, failed]
+              message:
+                type: string
+              threat_found:
+                type: boolean
+        hitl_approval_required:
+          description: Emitted when LangGraph interrupts before a risky action.
+          data:
+            type: object
+            required: [report_id, approval_id, proposed_action]
+            properties:
+              report_id:
+                type: string
+                format: uuid
+              approval_id:
+                type: string
+                example: app_9981
+              proposed_action:
+                type: string
+                example: GENERATE_REPORT_AND_BLACKLIST
+  /api/v1/investigations/{report_id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/ReportId'
+    post:
+      tags: [Investigations]
+      operationId: approveAction
+      summary: Record the HITL decision and resume the agent pipeline
+      description: |
+        Stores the decision in `approvals` and resumes LangGraph.
+        BR-04: no official PDF or blacklist registration may be produced
+        without a record whose status is `APPROVED`. `MODIFIED` carries
+        edited parameters in `user_feedback` for the agent to apply.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalRequest'
+      responses:
+        '200':
+          description: Decision recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: success
+                  message:
+                    type: string
+                    example: Decision recorded. Resuming agent execution pipeline.
+                  investigation_status:
+                    type: string
+                    enum: [processing, completed, failed]
+                    example: processing
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Approval already decided or investigation not awaiting approval
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT issued by POST /api/v1/auth/login (TASK-301).
+  parameters:
+    ReportId:
+      name: report_id
+      in: path
+      required: true
+      description: UUID of the report.
+      schema:
+        type: string
+        format: uuid
+    LastEventId:
+      name: Last-Event-ID
+      in: header
+      required: false
+      description: Last received SSE event id, used to resume a dropped stream.
+      schema:
+        type: string
+  responses:
+    Unauthorized:
+      description: Missing, expired or invalid bearer JWT
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Report or investigation does not exist for this user
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ValidationError:
+      description: Request body or file validation failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RateLimited:
+      description: 'Report creation quota exceeded (BR-06: 5/hour, 20/day)'
+      headers:
+        Retry-After:
+          description: Seconds until the client may retry.
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    ReportStatus:
+      type: string
+      description: Lowercase values enforced by the reports_status_check constraint.
+      enum: [submitted, processing, investigating, awaiting_approval, completed, failed]
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [user, admin]
+        created_at:
+          type: string
+          format: date-time
+    RegisterRequest:
+      type: object
+      required: [name, email, password]
+      properties:
+        name:
+          type: string
+          maxLength: 255
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 8
+          description: Must combine letters and digits (FSD-01).
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+    CreateReportRequest:
+      type: object
+      required: [title, category, evidence_files]
+      properties:
+        title:
+          type: string
+          maxLength: 255
+        category:
+          type: string
+          description: Examples - phishing, fake_transfer, malicious_apk.
+          example: fake_transfer
+        description:
+          type: string
+          nullable: true
+        incident_date:
+          type: string
+          format: date-time
+          nullable: true
+        evidence_files:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: binary
+          description: JPG/PNG/WEBP <= 10 MB, PDF <= 15 MB, DOCX/TXT (BR-01).
+    EvidenceUploadRequest:
+      type: object
+      required: [files]
+      properties:
+        files:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: binary
+          description: Same file constraints as CreateReportRequest (BR-01).
+    ApprovalRequest:
+      type: object
+      required: [approval_id, decision]
+      properties:
+        approval_id:
+          type: string
+          description: Identifier received in the hitl_approval_required event.
+          example: app_9981
+        decision:
+          type: string
+          enum: [APPROVED, REJECTED, MODIFIED]
+        user_feedback:
+          type: string
+          nullable: true
+          description: Optional explanation or edited parameters for MODIFIED.
+    Report:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        ticket_number:
+          type: string
+          example: PLH-2026-00001
+        user_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        category:
+          type: string
+        description:
+          type: string
+          nullable: true
+        incident_date:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          $ref: '#/components/schemas/ReportStatus'
+        version:
+          type: string
+          example: v1.0
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ReportCreated:
+      type: object
+      properties:
+        report_id:
+          type: string
+          format: uuid
+        ticket_number:
+          type: string
+          example: PLH-2026-00001
+        status:
+          $ref: '#/components/schemas/ReportStatus'
+        created_at:
+          type: string
+          format: date-time
+    ReportDetail:
+      type: object
+      properties:
+        report:
+          $ref: '#/components/schemas/Report'
+        risk_assessment:
+          allOf:
+            - $ref: '#/components/schemas/RiskAssessment'
+          nullable: true
+        evidences:
+          type: array
+          items:
+            $ref: '#/components/schemas/Evidence'
+        investigations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Investigation'
+    Evidence:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        report_id:
+          type: string
+          format: uuid
+        file_name:
+          type: string
+        file_path:
+          type: string
+        file_type:
+          type: string
+          enum: [image, pdf, docx, url, txt]
+        mime_type:
+          type: string
+        file_size_bytes:
+          type: integer
+          format: int64
+        sha256_hash:
+          type: string
+          minLength: 64
+          maxLength: 64
+        extracted_text:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    Investigation:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        report_id:
+          type: string
+          format: uuid
+        thread_id:
+          type: string
+          description: LangGraph thread identifier.
+        current_node:
+          type: string
+          nullable: true
+        execution_status:
+          type: string
+          enum: [running, interrupted, completed, failed]
+        error_message:
+          type: string
+          nullable: true
+        started_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+    RiskAssessment:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        report_id:
+          type: string
+          format: uuid
+        investigation_id:
+          type: string
+          format: uuid
+        risk_score:
+          type: integer
+          minimum: 0
+          maximum: 100
+        risk_level:
+          type: string
+          enum: [LOW, MEDIUM, HIGH, UNDETERMINED]
+        confidence_score:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 1
+          nullable: true
+        risk_indicators:
+          type: array
+          items: {}
+          description: Array of strings or structured finding objects (FSD-04).
+        summary:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+    Approval:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        report_id:
+          type: string
+          format: uuid
+        investigation_id:
+          type: string
+          format: uuid
+        proposed_action_type:
+          type: string
+          example: GENERATE_REPORT
+        proposed_action_payload:
+          type: object
+          additionalProperties: true
+        status:
+          type: string
+          enum: [PENDING, APPROVED, REJECTED, MODIFIED]
+        user_feedback:
+          type: string
+          nullable: true
+        decided_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    AuditLog:
+      type: object
+      description: Append-only record (no update or delete is permitted).
+      properties:
+        id:
+          type: string
+          format: uuid
+        report_id:
+          type: string
+          format: uuid
+          nullable: true
+        actor_type:
+          type: string
+          enum: [user, agent, system]
+        actor_id:
+          type: string
+        action:
+          type: string
+        payload:
+          type: object
+          nullable: true
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+    PaginationMeta:
+      type: object
+      properties:
+        current_page:
+          type: integer
+        per_page:
+          type: integer
+        total:
+          type: integer
+    Error:
+      type: object
+      properties:
+        status:
+          type: string
+          example: error
+        message:
+          type: string
+        errors:
+          type: object
+          additionalProperties: true
+          nullable: true

@@ -5,8 +5,8 @@ kejadian, menyimpan bukti, dan menelusuri langkah tindak lanjut secara
 terstruktur.
 
 > Status: monorepo terinisialisasi (TASK-101), infrastruktur lokal native (TASK-102),
-> manajemen environment variable / API key (TASK-103), dan skema database
-> PostgreSQL (TASK-104).
+> manajemen environment variable / API key (TASK-103), skema database
+> PostgreSQL (TASK-104), dan kontrak API OpenAPI (TASK-105).
 > Rincian produk dan desain berada di folder [`specs/`](specs/).
 
 ## Spesifikasi
@@ -153,3 +153,22 @@ cd apps/backend
 
 `migrate:fresh` menghapus seluruh tabel — jangan dijalankan setelah ada
 data yang ingin dipertahankan.
+
+## Kontrak API OpenAPI (TASK-105)
+
+Spesifikasi API ada di [`docs/openapi.yaml`](docs/openapi.yaml) (OpenAPI
+3.0.3): 9 operasi atas 8 path, lengkap dengan skema request/response,
+skema `bearerAuth` JWT, dan contoh SSE. Endpoint berlabel
+`x-status: planned` (register/login serta unduh PDF) adalah kontrak awal
+untuk TASK-301/209/303 dan belum diimplementasikan.
+
+Aturan bisnis yang tertanam di spec: BR-01 (format & batas ukuran berkas),
+BR-02 (PII redaction sebelum LLM), BR-04 (PDF/blacklist hanya setelah
+status `APPROVED`), dan BR-06 (batas 5/jam serta 20/hari, respons 429).
+Detail event SSE (`agent_status`, `hitl_approval_required`) berada di
+extension `x-sse-events` pada operasi stream.
+
+Spec dibuat lebih dulu dari implementasi sesuai urutan WBS. Setiap
+perubahan route/controller di task berikutnya wajib meng-update file ini
+agar kontrak tidak melenceng. Pratinjau bisa dibuka dengan menempelkan
+isi file ke https://editor.swagger.io.

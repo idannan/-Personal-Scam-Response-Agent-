@@ -45,7 +45,7 @@ class GraphTest(unittest.TestCase):
         for node in NODE_NAMES:
             self.assertIn(node, registered)
         self.assertEqual(topology()["interrupt_before"], [HITL_GATE])
-        self.assertEqual(len(topology()["edges"]), 11)
+        self.assertEqual(len(topology()["edges"]), 13)
 
     def test_missing_thread_id_is_rejected(self) -> None:
         graph = build_graph()

@@ -1,10 +1,9 @@
-"""LangGraph DAG engine (TASK-201).
+"""LangGraph DAG engine (TASK-201, extended by TASK-202).
 
-Topologi mengikuti specs/03-SDD.md section 3.2. Node di sini adalah
-kerangka deterministik: tools, LLM, risk scoring, PDF, dan HITL penuh
-diimplementasikan di TASK-202 sampai TASK-209. Yang dikerjakan task ini
-adalah state schema, node/edge, conditional routing, interrupt gate,
-serta kompilasi graph yang siap dipakai FastAPI.
+Topologi mengikuti specs/03-SDD.md section 3.2, dengan tambahan node
+`conflict_resolver` dari specs/02-SRS.md section 6.3. Node tools, LLM,
+risk scoring, dan PDF masih berupa kerangka deterministik; logika nyata
+masuk di TASK-204 sampai TASK-209.
 
 TASK-203 akan mengganti MemorySaver dengan PostgreSQL checkpointer.
 """
@@ -18,12 +17,16 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 
 from models import state as state_models
-from models.state import AgentSharedState, ApprovalStatus
+from models.state import AgentSharedState, ApprovalStatus, RoutingDecision
+
+from .conflict import detect_conflict, resolve_conflict_node
+from .orchestrator import orchestrator_node
 
 ORCHESTRATOR = "orchestrator"
 EVIDENCE_OCR = "evidence_ocr"
 VERIFICATION = "verification"
 CLASSIFICATION_RISK = "classification_risk"
+CONFLICT_RESOLVER = "conflict_resolver"
 RESPONSE_MITIGATION = "response_mitigation"
 HITL_GATE = "hitl_gate"
 REPORT_GENERATOR = "report_generator"
@@ -34,6 +37,7 @@ NODE_NAMES = (
     EVIDENCE_OCR,
     VERIFICATION,
     CLASSIFICATION_RISK,
+    CONFLICT_RESOLVER,
     RESPONSE_MITIGATION,
     HITL_GATE,
     REPORT_GENERATOR,
@@ -46,15 +50,15 @@ EDGES = (
     (ORCHESTRATOR, VERIFICATION),
     (EVIDENCE_OCR, VERIFICATION),
     (VERIFICATION, CLASSIFICATION_RISK),
+    (CLASSIFICATION_RISK, CONFLICT_RESOLVER),
     (CLASSIFICATION_RISK, RESPONSE_MITIGATION),
+    (CONFLICT_RESOLVER, RESPONSE_MITIGATION),
     (RESPONSE_MITIGATION, HITL_GATE),
     (HITL_GATE, REPORT_GENERATOR),
     (HITL_GATE, AUDIT_LOG_CANCEL),
     (REPORT_GENERATOR, END),
     (AUDIT_LOG_CANCEL, END),
 )
-
-_OCR_MIME_TYPES = ("image/", "application/pdf", "wordprocessingml")
 
 # Checkpoint deserialization must be explicit: LangGraph will block unknown
 # custom types in a future release. TASK-203 reuses this serde for Postgres.
@@ -68,6 +72,7 @@ _STATE_TYPES = (
     state_models.Classification,
     state_models.RiskLevel,
     state_models.ApprovalStatus,
+    state_models.RoutingDecision,
 )
 
 
@@ -79,13 +84,6 @@ def checkpoint_serde() -> JsonPlusSerializer:
 def default_checkpointer() -> MemorySaver:
     """Development checkpointer; TASK-203 replaces it with PostgreSQL."""
     return MemorySaver(serde=checkpoint_serde())
-
-
-def orchestrator_node(state: AgentSharedState) -> dict[str, Any]:
-    """Entry node. TASK-202 will replace this with full routing logic."""
-    if not state.thread_id:
-        raise ValueError("thread_id is required to run an investigation")
-    return {}
 
 
 def evidence_ocr_node(state: AgentSharedState) -> dict[str, Any]:
@@ -135,15 +133,15 @@ def audit_log_cancel_node(state: AgentSharedState) -> dict[str, Any]:
 
 
 def route_evidence(state: AgentSharedState) -> str:
-    """Route OCR-capable evidence to the OCR node, otherwise to verification.
+    """Follow the decision persisted by the orchestrator node."""
+    decision = state.routing_decision
+    value = decision.value if isinstance(decision, RoutingDecision) else str(decision)
+    return value if value in (EVIDENCE_OCR, VERIFICATION) else VERIFICATION
 
-    This is the engine-level skeleton; TASK-202 expands it with metadata and
-    extracted-entity based routing.
-    """
-    mime_types = {item.mime_type.lower() for item in state.evidence_list}
-    if any(marker in mime for mime in mime_types for marker in _OCR_MIME_TYPES):
-        return EVIDENCE_OCR
-    return VERIFICATION
+
+def route_after_classification(state: AgentSharedState) -> str:
+    """Contradictory technical evidence triggers the conflict resolver."""
+    return CONFLICT_RESOLVER if detect_conflict(state) else RESPONSE_MITIGATION
 
 
 def route_after_hitl(state: AgentSharedState) -> str:
@@ -167,6 +165,7 @@ def build_graph(checkpointer: Any | None = None):
     builder.add_node(EVIDENCE_OCR, evidence_ocr_node)
     builder.add_node(VERIFICATION, verification_node)
     builder.add_node(CLASSIFICATION_RISK, classification_risk_node)
+    builder.add_node(CONFLICT_RESOLVER, resolve_conflict_node)
     builder.add_node(RESPONSE_MITIGATION, response_mitigation_node)
     builder.add_node(HITL_GATE, hitl_gate_node)
     builder.add_node(REPORT_GENERATOR, report_generator_node)
@@ -180,7 +179,15 @@ def build_graph(checkpointer: Any | None = None):
     )
     builder.add_edge(EVIDENCE_OCR, VERIFICATION)
     builder.add_edge(VERIFICATION, CLASSIFICATION_RISK)
-    builder.add_edge(CLASSIFICATION_RISK, RESPONSE_MITIGATION)
+    builder.add_conditional_edges(
+        CLASSIFICATION_RISK,
+        route_after_classification,
+        {
+            CONFLICT_RESOLVER: CONFLICT_RESOLVER,
+            RESPONSE_MITIGATION: RESPONSE_MITIGATION,
+        },
+    )
+    builder.add_edge(CONFLICT_RESOLVER, RESPONSE_MITIGATION)
     builder.add_edge(RESPONSE_MITIGATION, HITL_GATE)
     builder.add_conditional_edges(
         HITL_GATE,

@@ -7,8 +7,8 @@ terstruktur.
 > Status: monorepo terinisialisasi (TASK-101), infrastruktur lokal native (TASK-102),
 > manajemen environment variable / API key (TASK-103), skema database
 > PostgreSQL (TASK-104), kontrak API OpenAPI (TASK-105), shared state
-> Pydantic antaragen (TASK-106), dan DAG engine LangGraph di FastAPI
-> (TASK-201).
+> Pydantic antaragen (TASK-106), DAG engine LangGraph di FastAPI
+> (TASK-201), dan orchestrator routing + conflict resolver (TASK-202).
 > Rincian produk dan desain berada di folder [`specs/`](specs/).
 
 ## Spesifikasi
@@ -210,7 +210,8 @@ keduanya diperbarui di TASK-201.
 `apps/agent-service/graph/dag.py` menyusun graph berdasarkan topologi
 SDD:216-242: `orchestrator` → (`evidence_ocr` bila ada bukti
 gambar/PDF/DOCX, jika tidak `verification`) → `classification_risk` →
-`response_mitigation` → `hitl_gate` → (`report_generator` atau
+`conflict_resolver` (bila kontradiksi terdeteksi, ditambahkan di TASK-202)
+→ `response_mitigation` → `hitl_gate` → (`report_generator` atau
 `audit_log_cancel`) → END. `interrupt_before=["hitl_gate"]` menahan
 eksekusi sampai keputusan `APPROVED`/`MODIFIED` atau `REJECTED` di-update
 ke state lewat LangGraph `update_state`.
@@ -235,6 +236,37 @@ cd apps/agent-service
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Total 15 test: 8 test state TASK-106 + 7 test graph (topologi, `thread_id`,
-routing bukti, pause/resume approve, pause/resume reject, dan wiring
-FastAPI via `TestClient`).
+Pada TASK-201 total test berjumlah 15: 8 test state TASK-106 + 7 test graph
+(topologi, `thread_id`, routing bukti, pause/resume approve, pause/resume
+reject, dan wiring FastAPI via `TestClient`).
+
+## Orchestrator & conflict resolver (TASK-202)
+
+`apps/agent-service/graph/orchestrator.py` menggantikan routing sederhana
+TASK-201. `decide_route(state)` kini memeriksa metadata dan entitas:
+bukti `image/*`, PDF, atau DOCX mengarah ke `evidence_ocr` (prioritas
+karena OCR menjadi input verification di SDD:221-226); URL atau
+nomor rekening/HP dari `extracted_entities`/pola ringan di `raw_text`
+mengarah langsung ke `verification`; tanpa sinyal tetap ke `verification`
+sesuai graceful degradation PRD:236. Tidak ada LLM/tool call di sini —
+OCR dan threat lookup tetap milik TASK-204/206.
+
+Keputusan disimpan di `AgentSharedState` sebagai `routing_decision` dan
+`routing_reason` oleh `orchestrator_node`, sehingga tercatat di checkpoint
+dan bisa dipakai SSE/audit (FSD:89-99).
+
+`apps/agent-service/graph/conflict.py` menambahkan node `conflict_resolver`
+di antara `classification_risk` dan `response_mitigation`. Sesuai
+SRS:333-341, bila verifikasi teknis menemukan domain blacklist sementara
+klasifikasi teks menyatakan netral, node ini menaikkan risk level ke
+`HIGH` (skor minimal 61), menurunkan confidence (maksimal 0,5), menambah
+indikator blacklist, dan menulis catatan transparan ke ringkasan kasus.
+Node bersifat idempoten lewat flag `conflict_resolved`.
+
+Incremental re-investigation v1.1 (SRS:343-347) belum dikerjakan di sini
+karena state belum memiliki penanda “bukti baru”; menyusul bersama
+queue/SSE di TASK-302/303.
+
+Suite test sekarang **30 test**: 8 state + 7 graph + 8 orchestrator + 7
+conflict resolver. `main.py`, `requirements.txt`, dan `docs/openapi.yaml`
+tidak berubah di task ini.

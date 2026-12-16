@@ -45,6 +45,11 @@ class ApprovalStatus(str, Enum):
     MODIFIED = "MODIFIED"
 
 
+class RoutingDecision(str, Enum):
+    EVIDENCE_OCR = "evidence_ocr"
+    VERIFICATION = "verification"
+
+
 class ExtractedEntities(StrictModel):
     bank_accounts: list[str] = Field(default_factory=list)
     phone_numbers: list[str] = Field(default_factory=list)
@@ -117,6 +122,11 @@ class AgentSharedState(StrictModel):
     risk_assessment: RiskAssessmentState = Field(default_factory=RiskAssessmentState)
     proposed_actions: list[ProposedAction] = Field(default_factory=list)
     approval_status: ApprovalStatus = ApprovalStatus.PENDING
+    # TASK-202 — orchestrator decision persisted for SSE/audit (FSD:89-99).
+    routing_decision: RoutingDecision = RoutingDecision.VERIFICATION
+    routing_reason: str = ""
+    conflict_resolved: bool = False
+    conflict_note: str | None = None
     # SDD:211-212 — terminal artefacts and failure trail.
     pdf_report_url: str | None = None
     error_log: list[str] = Field(default_factory=list)

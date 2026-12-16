@@ -4,7 +4,8 @@ Aplikasi pendamping respons korban penipuan online — membantu mencatat
 kejadian, menyimpan bukti, dan menelusuri langkah tindak lanjut secara
 terstruktur.
 
-> Status: monorepo terinisialisasi (TASK-101) dan infrastruktur lokal native (TASK-102).
+> Status: monorepo terinisialisasi (TASK-101), infrastruktur lokal native (TASK-102),
+> dan manajemen environment variable / API key (TASK-103).
 > Rincian produk dan desain berada di folder [`specs/`](specs/).
 
 ## Spesifikasi
@@ -82,3 +83,36 @@ bisa dijalankan lewat [`docker-compose.yml`](docker-compose.yml):
 PostgreSQL 16 di host `5433`, Redis 7 di `6379`, Adminer 4 di `8081`
 (`docker compose up -d`). Kredensial compose sama-sama dev-only;
 manajemen env yang sesungguhnya adalah TASK-103.
+
+## Environment variables & API key (TASK-103)
+
+Tiap aplikasi punya **template ter-commit** (tanpa nilai rahasia) dan
+**file lokal yang di-gitignore**. Salin template lalu isi nilai lokal Anda:
+
+| App | Template (commit) | File lokal (gitignore) | Isi utama |
+|---|---|---|---|
+| Backend Laravel | `apps/backend/.env.example` | `apps/backend/.env` | `DB_*` PostgreSQL, `SESSION_DRIVER`/`QUEUE_CONNECTION`/`CACHE_STORE=redis`, `REDIS_*`, `GEMINI_*`, `SUPABASE_*` |
+| Agent FastAPI | `apps/agent-service/.env.example` | `apps/agent-service/.env` | `GEMINI_*`, `REDIS_*`, `DATABASE_URL` checkpointer, `SUPABASE_*` |
+| Frontend Next.js | `apps/frontend/.env.example` | `apps/frontend/.env.local` | hanya `NEXT_PUBLIC_*` (non-rahasia) |
+
+Koneksi lokal sudah diarahkan ke infra TASK-102: PostgreSQL
+`127.0.0.1:5432` (db/user `pulih`, password dev `pulih_dev`) dan Redis
+`127.0.0.1:6379` tanpa password. Laravel memakai driver `phpredis` —
+di MAMP PHP 8.3, `igbinary.so` harus di-load sebelum `redis.so`
+(keduanya sudah diaktifkan di `php.ini`).
+
+**API key tidak disimpan di repo.** Nilai `GEMINI_API_KEY`,
+`SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, dan `SUPABASE_DB_URL`
+sengaja dikosongkan. Ambil Gemini API key dari Google AI Studio dan
+kredensial Supabase dari *Project Settings → API*, lalu isi **hanya** di
+file `.env` lokal masing-masing aplikasi. Endpoint `/health` tetap jalan
+tanpa key; fitur LLM (TASK-204) baru aktif setelah `GEMINI_API_KEY` diisi.
+
+Aturan yang berlaku:
+
+- File `.env`, `.env.local`, dan `.venv/` sudah ter-cover `.gitignore`.
+- Prefix `NEXT_PUBLIC_` **hanya** untuk nilai yang boleh dikirim ke browser.
+- `SUPABASE_SERVICE_ROLE_KEY` hanya untuk backend/agent, jangan pernah
+  dipakai di frontend atau dilewatkan melalui SSE/UI.
+- Jangan reuse password dev `pulih_dev` di environment bersama; rotasi
+  API key secara berkala dan cabut key yang pernah terekspos.

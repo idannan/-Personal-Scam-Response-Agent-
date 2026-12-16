@@ -29,6 +29,17 @@ class StateTest(unittest.TestCase):
         self.assertEqual(self.state.proposed_actions, [])
         self.assertEqual(self.state.evidence_list, [])
 
+    def test_extracted_entities_include_optional_names(self) -> None:
+        entities = ExtractedEntities(
+            bank_accounts=["1234567890"],
+            names=["Budi", "BCA"],
+            raw_text="Transfer ke BCA",
+        )
+        self.assertEqual(entities.names, ["Budi", "BCA"])
+        self.assertEqual(ExtractedEntities().names, [])
+        decoded = ExtractedEntities.model_validate_json(entities.model_dump_json())
+        self.assertEqual(decoded, entities)
+
     def test_risk_bounds_and_enums(self) -> None:
         with self.assertRaises(ValidationError):
             RiskAssessmentState(score=101)

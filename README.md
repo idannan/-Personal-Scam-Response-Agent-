@@ -8,8 +8,9 @@ terstruktur.
 > manajemen environment variable / API key (TASK-103), skema database
 > PostgreSQL (TASK-104), kontrak API OpenAPI (TASK-105), shared state
 > Pydantic antaragen (TASK-106), DAG engine LangGraph di FastAPI
-> (TASK-201), orchestrator routing + conflict resolver (TASK-202), dan
-> PostgreSQL checkpointer (TASK-203).
+> (TASK-201), orchestrator routing + conflict resolver (TASK-202),
+> PostgreSQL checkpointer (TASK-203), dan OCR/Vision tool Gemini
+> (TASK-204).
 > Rincian produk dan desain berada di folder [`specs/`](specs/).
 
 ## Spesifikasi
@@ -321,8 +322,64 @@ cd apps/agent-service
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Total sekarang **38 test**: 30 sebelumnya + 8 test checkpointer (mode,
-fallback, fail-fast, tabel, persistensi lintas instance, resume, dan health).
-`.env` lokal sudah memuat `DATABASE_URL` dev dan `CHECKPOINTER_MODE=auto`;
-keduanya gitignored. `.env.example`, `specs/`, dan migrasi Laravel tidak
-diubah.
+Saat TASK-203 total test berjumlah **38**: 30 sebelumnya + 8 test
+checkpointer (mode, fallback, fail-fast, tabel, persistensi lintas instance,
+resume, dan health). `.env` lokal sudah memuat `DATABASE_URL` dev dan
+`CHECKPOINTER_MODE=auto`; keduanya gitignored.
+
+## OCR/Vision tool Gemini (TASK-204)
+
+`apps/agent-service/tools/ocr_vision_tool.py` mengimplementasikan `@tool`
+`ocr_vision_tool(image_path: str) -> dict` sesuai kontrak SDD:314-339. Tool
+membaca gambar dengan Pillow, mengirim prompt JSON ke Gemini Flash Vision,
+lalu memvalidasi hasil dengan Pydantic sebelum mengembalikan
+`bank_accounts`, `phone_numbers`, `urls`, `names`, dan `extracted_text`.
+
+Ada satu deviasi yang disengaja dari cuplikan SDD: SDK lama
+`google-generativeai` sudah **end-of-life** sejak 30 November 2025 dan model
+`gemini-1.5-flash` sudah retired. Kode memakai `google-genai==3.10.0`
+dengan `GEMINI_MODEL=gemini-3.8-flash`. Tanda tangan tool, prompt lima kunci,
+format error, dan alur `extracted_text → raw_text` tetap mengikuti SDD.
+`names` ditambahkan ke `ExtractedEntities` sebagai field opsional
+(default `[]`) untuk nama pemilik rekening/kontak **atau** nama bank; ini
+merupakan tambahan di luar PRD:185-190 dan tetap kompatibel dengan checkpoint
+lama.
+
+Respons diminta dalam JSON schema terstruktur, tetapi parser tetap menerima
+fence ` ```json ` dan teks tambahan setelah objek JSON. Kegagalan (API key
+kosong, berkas tak terbaca, payload salah tipe, atau Gemini error)
+mengembalikan dict bertanda `error` dengan list kosong — tidak melempar
+exception (SDD:338-339). `GEMINI_MAX_RETRIES=3` berarti **3 attempt total**
+(initial + 2 retry) dengan backoff `0,5s` dan `1s`; `GEMINI_TIMEOUT_SECONDS`
+turun ke `8`, sehingga worst case ≈ 25,5 detik dan masih masuk batas
+PRD:228 (30 detik).
+
+`evidence_ocr_node()` di `graph/dag.py` sekarang memanggil tool hanya untuk
+bukti `image/*`. PDF/DOCX sengaja dilewati dan menjadi bagian TASK-205.
+Hasil dari beberapa gambar digabung dengan dedupe urutan, `raw_text`
+digabung, dan kegagalan dicatat ke `error_log` tanpa menghentikan graph.
+
+Soal biaya: `gemini-3.8-flash` memiliki Free Tier di Gemini API, namun
+rate limit lebih rendah dan konten dapat dipakai Google untuk perbaikan
+produk. Paid Tier saat ini `$0.75`/`$3.75` per 1M token input/output sampai
+31 Desember 2026, lalu `$1.50`/`$7.50` mulai 1 Januari 2027.
+
+PII redaction (FSD:75) masih menjadi TASK-401. Saya menyisipkan hook
+`prepare_image()` yang sekarang no-op, jadi gambar masih dikirim apa adanya
+sampai task tersebut. Smoke test live sengaja dipisah dari suite dan tidak
+dijalankan saat implementasi agar tidak memakai API key sungguhan:
+
+```bash
+PULIH_LIVE_GEMINI=1 .venv/bin/python scripts/smoke_ocr.py
+```
+
+Script itu memakai gambar sintetis dan hanya mencetak jumlah entitas, bukan
+nilai sensitif maupun API key.
+
+Dependency baru: `google-genai==3.10.0`, `pillow==13.0.0`,
+`cryptography==46.0.7` (wheel; versi terbaru butuh build Rust di mesin ini),
+`google-auth==2.63.7`, `tenacity==9.1.4`, dan transitivesnya. `.env.example`
+kini memakai `gemini-3.8-flash`/timeout `8`; variabel Supabase tidak
+diubah. Suite sekarang **49 test**: 9 state + 7 graph + 8 orchestrator + 7
+conflict resolver + 8 checkpointer + 7 OCR tool + 3 OCR node. `main.py`,
+`docs/openapi.yaml`, `specs/`, dan backend tidak disentuh di task ini.

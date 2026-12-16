@@ -54,6 +54,8 @@ class ExtractedEntities(StrictModel):
     bank_accounts: list[str] = Field(default_factory=list)
     phone_numbers: list[str] = Field(default_factory=list)
     urls: list[str] = Field(default_factory=list)
+    # TASK-204 — additive extension: account-holder/contact or bank name.
+    names: list[str] = Field(default_factory=list)
     raw_text: str = ""
 
 

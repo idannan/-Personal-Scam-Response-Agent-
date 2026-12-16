@@ -1,11 +1,9 @@
-"""LangGraph DAG engine (TASK-201, extended by TASK-202).
+"""LangGraph DAG engine (TASK-201, extended by TASK-202/203/204).
 
 Topologi mengikuti specs/03-SDD.md section 3.2, dengan tambahan node
-`conflict_resolver` dari specs/02-SRS.md section 6.3. Node tools, LLM,
-risk scoring, dan PDF masih berupa kerangka deterministik; logika nyata
-masuk di TASK-204 sampai TASK-209.
-
-TASK-203 akan mengganti MemorySaver dengan PostgreSQL checkpointer.
+`conflict_resolver` dari specs/02-SRS.md section 6.3. Node OCR gambar
+sudah nyata sejak TASK-204; threat lookup, risk scoring, dan PDF masih
+berupa kerangka deterministik sampai TASK-209.
 """
 
 from __future__ import annotations
@@ -18,6 +16,7 @@ from langgraph.graph import END, START, StateGraph
 
 from models import state as state_models
 from models.state import AgentSharedState, ApprovalStatus, RoutingDecision
+from tools.ocr_vision_tool import ocr_vision_tool
 
 from .conflict import detect_conflict, resolve_conflict_node
 from .orchestrator import orchestrator_node
@@ -86,9 +85,68 @@ def default_checkpointer() -> MemorySaver:
     return MemorySaver(serde=checkpoint_serde())
 
 
+_ENTITY_FIELDS = ("bank_accounts", "phone_numbers", "urls", "names")
+_IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tiff")
+
+
+def _is_image_evidence(item: Any) -> bool:
+    mime = str(item.mime_type).lower()
+    path = str(item.file_path).lower()
+    return mime.startswith("image/") or path.endswith(_IMAGE_EXTENSIONS)
+
+
+def _dedupe_strings(values: list[str]) -> list[str]:
+    cleaned = (str(value).strip() for value in values if str(value).strip())
+    return list(dict.fromkeys(cleaned))
+
+
 def evidence_ocr_node(state: AgentSharedState) -> dict[str, Any]:
-    """Placeholder for ocr_vision_tool / document_parser_tool (TASK-204/205)."""
-    return {}
+    """Run ocr_vision_tool on image evidence (TASK-204).
+
+    PDF/DOCX evidence is intentionally left for document_parser_tool in
+    TASK-205. Failures are recorded in ``error_log`` instead of aborting
+    the investigation (PRD:236 graceful degradation).
+    """
+    patches: list[dict[str, Any]] = []
+    errors: list[str] = []
+
+    for item in state.evidence_list:
+        if not _is_image_evidence(item):
+            continue
+        result = ocr_vision_tool.invoke({"image_path": item.file_path})
+        if not isinstance(result, dict):
+            result = {}
+        if result.get("error"):
+            errors.append(f"{item.file_path}: {result['error']}")
+            continue
+        patches.append(result)
+
+    if not patches and not errors:
+        return {}
+
+    update: dict[str, Any] = {}
+    if patches:
+        entities: dict[str, list[str]] = {
+            field: list(getattr(state.extracted_entities, field))
+            for field in _ENTITY_FIELDS
+        }
+        texts = [state.extracted_entities.raw_text]
+        for patch in patches:
+            for field in _ENTITY_FIELDS:
+                entities[field].extend(patch.get(field) or [])
+            extracted_text = patch.get("extracted_text") or ""
+            if extracted_text:
+                texts.append(extracted_text)
+        for field in _ENTITY_FIELDS:
+            entities[field] = _dedupe_strings(entities[field])
+        entities["raw_text"] = "\n".join(text for text in texts if text)
+        update["extracted_entities"] = entities
+
+    if errors:
+        update["error_log"] = [*state.error_log, *errors]
+    elif patches:
+        update["error_log"] = list(state.error_log)
+    return update
 
 
 def verification_node(state: AgentSharedState) -> dict[str, Any]:

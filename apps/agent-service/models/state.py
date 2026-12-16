@@ -106,7 +106,10 @@ class AgentSharedState(StrictModel):
 
     report_id: str
     user_id: str
+    # SDD:202 — LangGraph thread key; filled by the API layer before invoke.
+    thread_id: str = ""
     version: str = "v1.0"
+    # SDD:204 calls this `evidences`; PRD:180 calls it `evidence_list`.
     evidence_list: list[EvidenceItem] = Field(default_factory=list)
     extracted_entities: ExtractedEntities = Field(default_factory=ExtractedEntities)
     verification_results: list[VerificationResult] = Field(default_factory=list)
@@ -114,6 +117,9 @@ class AgentSharedState(StrictModel):
     risk_assessment: RiskAssessmentState = Field(default_factory=RiskAssessmentState)
     proposed_actions: list[ProposedAction] = Field(default_factory=list)
     approval_status: ApprovalStatus = ApprovalStatus.PENDING
+    # SDD:211-212 — terminal artefacts and failure trail.
+    pdf_report_url: str | None = None
+    error_log: list[str] = Field(default_factory=list)
 
     @field_validator("version")
     @classmethod

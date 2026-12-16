@@ -1,13 +1,31 @@
-"""PULIH Agent Service - FastAPI entrypoint (TASK-101 scaffold).
+"""PULIH Agent Service - FastAPI entrypoint.
 
-LangGraph orchestration, tool calling, and Gemini integration are
-implemented in later tasks (TASK-201+); this scaffold only exposes a
-health endpoint so the service can be run and verified in isolation.
+TASK-101 scaffold exposed only /health. TASK-201 wires the compiled
+LangGraph DAG into FastAPI application state so later tasks (SSE stream,
+HITL resume, investigation API) can reuse one graph instance.
 """
+
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-app = FastAPI(title="PULIH Agent Service", version="0.1.0")
+from graph import build_graph
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.graph = build_graph()
+    try:
+        yield
+    finally:
+        app.state.graph = None
+
+
+app = FastAPI(
+    title="PULIH Agent Service",
+    version="0.2.0",
+    lifespan=lifespan,
+)
 
 
 @app.get("/health")

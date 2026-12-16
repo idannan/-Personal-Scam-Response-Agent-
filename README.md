@@ -6,8 +6,9 @@ terstruktur.
 
 > Status: monorepo terinisialisasi (TASK-101), infrastruktur lokal native (TASK-102),
 > manajemen environment variable / API key (TASK-103), skema database
-> PostgreSQL (TASK-104), kontrak API OpenAPI (TASK-105), dan shared state
-> Pydantic antaragen (TASK-106).
+> PostgreSQL (TASK-104), kontrak API OpenAPI (TASK-105), shared state
+> Pydantic antaragen (TASK-106), dan DAG engine LangGraph di FastAPI
+> (TASK-201).
 > Rincian produk dan desain berada di folder [`specs/`](specs/).
 
 ## Spesifikasi
@@ -201,4 +202,39 @@ cd apps/agent-service
 
 Delapan test stdlib meng-cover default, enum/batas, aturan approval,
 penolakan field asing, format versi, `apply_update`, dan round-trip JSON.
-`main.py` dan `requirements.txt` tidak berubah; `/health` tetap aktif.
+Saat TASK-106 dikerjakan `main.py` dan `requirements.txt` tidak disentuh;
+keduanya diperbarui di TASK-201.
+
+## DAG engine LangGraph (TASK-201)
+
+`apps/agent-service/graph/dag.py` menyusun graph berdasarkan topologi
+SDD:216-242: `orchestrator` → (`evidence_ocr` bila ada bukti
+gambar/PDF/DOCX, jika tidak `verification`) → `classification_risk` →
+`response_mitigation` → `hitl_gate` → (`report_generator` atau
+`audit_log_cancel`) → END. `interrupt_before=["hitl_gate"]` menahan
+eksekusi sampai keputusan `APPROVED`/`MODIFIED` atau `REJECTED` di-update
+ke state lewat LangGraph `update_state`.
+
+Node-node masih berupa kerangka deterministik: OCR/parser, threat lookup,
+scoring risiko, dan PDF menyusul di TASK-204–209. `response_mitigation`
+hanya membuat satu draf `GENERATE_REPORT` dengan `requires_approval=true`
+agar gate bisa diuji tanpa LLM. `thread_id` wajib diisi sebelum invoke.
+
+Graph dikompilasi di startup FastAPI melalui lifespan dan disimpan di
+`app.state.graph`; tidak ada route publik baru, jadi `docs/openapi.yaml`
+tidak berubah. Checkpointer default adalah `MemorySaver` dengan serializer
+yang meng-allowlist tipe state projekt — TASK-203 akan menggantinya dengan
+PostgreSQL checkpointer memakai `checkpoint_serde()` yang sama.
+
+Versi baru di `requirements.txt`: `langgraph==1.3.3` beserta dependency
+`langchain-core`, `langgraph-checkpoint`, `langgraph-prebuilt`, dan
+`langgraph-sdk`.
+
+```bash
+cd apps/agent-service
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+Total 15 test: 8 test state TASK-106 + 7 test graph (topologi, `thread_id`,
+routing bukti, pause/resume approve, pause/resume reject, dan wiring
+FastAPI via `TestClient`).

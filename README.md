@@ -5,7 +5,8 @@ kejadian, menyimpan bukti, dan menelusuri langkah tindak lanjut secara
 terstruktur.
 
 > Status: monorepo terinisialisasi (TASK-101), infrastruktur lokal native (TASK-102),
-> dan manajemen environment variable / API key (TASK-103).
+> manajemen environment variable / API key (TASK-103), dan skema database
+> PostgreSQL (TASK-104).
 > Rincian produk dan desain berada di folder [`specs/`](specs/).
 
 ## Spesifikasi
@@ -116,3 +117,39 @@ Aturan yang berlaku:
   dipakai di frontend atau dilewatkan melalui SSE/UI.
 - Jangan reuse password dev `pulih_dev` di environment bersama; rotasi
   API key secara berkala dan cabut key yang pernah terekspos.
+
+## Skema database PostgreSQL (TASK-104)
+
+Tujuh tabel domain dibuat lewat migrasi Laravel di
+`apps/backend/database/migrations/`, mengikuti DDL di `specs/03-SDD.md`:
+
+| Tabel | Peran |
+|---|---|
+| `users` | akun; UUID, `password_hash`, `role` (`user`/`admin`) |
+| `reports` | laporan insiden; `ticket_number` unik, status & versi |
+| `evidences` | berkas bukti + checksum SHA-256 & teks ekstraksi |
+| `investigations` | sesi LangGraph; `thread_id` unik, status eksekusi |
+| `risk_assessments` | skor 0–100, level, confidence, indikator `jsonb` (1:1 per investigasi) |
+| `approvals` | keputusan HITL; `PENDING`/`APPROVED`/`REJECTED`/`MODIFIED` |
+| `audit_logs` | jejak aktivitas append-only |
+
+Semua primary key ber-UUID v4 dan timestamp memakai `timestamptz`.
+CHECK constraint mengunci enum status/role serta rentang skor; FK memakai
+`CASCADE`, kecuali `audit_logs.report_id` yang `SET NULL`. Index kinerja:
+`idx_reports_user_id`, `idx_evidences_report_id`,
+`idx_investigations_thread_id` (unique), dan `idx_approvals_report_id`.
+Tabel infra Laravel (`cache`, `cache_locks`, `jobs`, `job_batches`,
+`failed_jobs`) sengaja dipertahankan sebagai fallback meski runtime
+memakai Redis.
+
+`audit_logs` bersifat **append-only**: trigger PostgreSQL menolak
+`UPDATE`, `DELETE`, dan `TRUNCATE` (ERD:113, SDD:65).
+
+```bash
+cd apps/backend
+/Applications/MAMP/bin/php/php8.3.36/bin/php artisan migrate:fresh --force
+/Applications/MAMP/bin/php/php8.3.36/bin/php artisan migrate:status
+```
+
+`migrate:fresh` menghapus seluruh tabel — jangan dijalankan setelah ada
+data yang ingin dipertahankan.

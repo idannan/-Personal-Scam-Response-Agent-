@@ -6,7 +6,8 @@ terstruktur.
 
 > Status: monorepo terinisialisasi (TASK-101), infrastruktur lokal native (TASK-102),
 > manajemen environment variable / API key (TASK-103), skema database
-> PostgreSQL (TASK-104), dan kontrak API OpenAPI (TASK-105).
+> PostgreSQL (TASK-104), kontrak API OpenAPI (TASK-105), dan shared state
+> Pydantic antaragen (TASK-106).
 > Rincian produk dan desain berada di folder [`specs/`](specs/).
 
 ## Spesifikasi
@@ -172,3 +173,32 @@ Spec dibuat lebih dulu dari implementasi sesuai urutan WBS. Setiap
 perubahan route/controller di task berikutnya wajib meng-update file ini
 agar kontrak tidak melenceng. Pratinjau bisa dibuka dengan menempelkan
 isi file ke https://editor.swagger.io.
+
+## Shared State antaragen (TASK-106)
+
+`apps/agent-service/models/state.py` mendefinisikan kontrak Pydantic yang
+dipakai bersama oleh agen LangGraph: `ExtractedEntities`,
+`VerificationResult`, `RiskAssessmentState`, `ProposedAction`, dan
+`AgentSharedState` (SDD:174-212), ditambah `EvidenceItem`, `Classification`,
+serta enum `RiskLevel` dan `ApprovalStatus` dari PRD:177-212. Semua model
+menolak field yang tidak dikenal (`extra="forbid"`) agar typo agen gagal
+lebih awal.
+
+Field `version` (default `v1.0`, format `vX.Y`) menopang versi state saat
+bukti susulan menaikkan laporan ke `v1.1` (SRS:345). Batas `score` 0–100,
+`confidence` 0–1, dan enum status selaras dengan constraint migrasi
+TASK-104. Aksi `GENERATE_REPORT`, `GENERATE_REPORT_AND_BLACKLIST`, dan
+`COMMUNITY_BLACKLIST` tidak boleh `requires_approval=False` (BR-04).
+
+Agen mengembalikan partial dictionary; `state.apply_update(patch)`
+menghasilkan objek baru yang tervalidasi tanpa memutasi state lama
+(SRS:331).
+
+```bash
+cd apps/agent-service
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+Delapan test stdlib meng-cover default, enum/batas, aturan approval,
+penolakan field asing, format versi, `apply_update`, dan round-trip JSON.
+`main.py` dan `requirements.txt` tidak berubah; `/health` tetap aktif.

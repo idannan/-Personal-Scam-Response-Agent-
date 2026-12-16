@@ -8,7 +8,8 @@ terstruktur.
 > manajemen environment variable / API key (TASK-103), skema database
 > PostgreSQL (TASK-104), kontrak API OpenAPI (TASK-105), shared state
 > Pydantic antaragen (TASK-106), DAG engine LangGraph di FastAPI
-> (TASK-201), dan orchestrator routing + conflict resolver (TASK-202).
+> (TASK-201), orchestrator routing + conflict resolver (TASK-202), dan
+> PostgreSQL checkpointer (TASK-203).
 > Rincian produk dan desain berada di folder [`specs/`](specs/).
 
 ## Spesifikasi
@@ -267,6 +268,61 @@ Incremental re-investigation v1.1 (SRS:343-347) belum dikerjakan di sini
 karena state belum memiliki penanda “bukti baru”; menyusul bersama
 queue/SSE di TASK-302/303.
 
-Suite test sekarang **30 test**: 8 state + 7 graph + 8 orchestrator + 7
-conflict resolver. `main.py`, `requirements.txt`, dan `docs/openapi.yaml`
-tidak berubah di task ini.
+Saat TASK-202 suite berjumlah **30 test**: 8 state + 7 graph + 8
+orchestrator + 7 conflict resolver. `main.py` dan `requirements.txt`
+diperbarui lagi di TASK-203; `docs/openapi.yaml` tidak berubah.
+
+## Checkpointer PostgreSQL (TASK-203)
+
+`apps/agent-service/graph/checkpointer.py` memilih saver saat startup:
+
+| `CHECKPOINTER_MODE` | Perilaku |
+|---|---|
+| `auto` (default) | Coba `DATABASE_URL`; gagal → `MemorySaver` + warning |
+| `postgres` | Wajib Postgres; gagal → fail-fast |
+| `memory` | Paksa in-memory untuk test ringan |
+
+Mode fallback memang tidak persisten, oleh karena itu produksi sebaiknya
+menetapkan `CHECKPOINTER_MODE=postgres`. Fallback tetap teramati lewat
+`GET /health`, yang kini mengembalikan:
+
+```json
+{
+  "status": "ok",
+  "service": "agent-service",
+  "checkpointer": {
+    "mode": "postgres",
+    "persistent": true,
+    "host": "127.0.0.1:5432",
+    "error": null
+  }
+}
+```
+
+Field tersebut backward-compatible; `/health` tidak tercantum di
+`docs/openapi.yaml`, jadi spec tidak perlu diubah. Warning startup hanya
+mencatat host, bukan password DSN.
+
+`PostgresSaver.setup()` membuat `checkpoints`, `checkpoint_blobs`, dan
+`checkpoint_writes` (SDD:64 menyebut dua tabel pertama; versi library
+terbaru menambah tabel writes). Semua memakai serializer allowlist yang
+sama dengan state model proyek, sehingga tidak ada warning deserialisasi.
+
+Checkpointer dipilih di lifespan `main.py` dan disimpan di
+`app.state.checkpointer`; `build_graph(checkpointer=None)` tetap
+`MemorySaver` agar test lama tidak memerlukan database. Test integrasi
+menggunakan thread ID unik dan membersihkan row via `delete_thread`.
+
+Dependency baru: `langgraph-checkpoint-postgres==3.3.0`, `psycopg==3.3.10`,
+`psycopg-binary==3.3.10`, dan `psycopg-pool==3.3.4`.
+
+```bash
+cd apps/agent-service
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+Total sekarang **38 test**: 30 sebelumnya + 8 test checkpointer (mode,
+fallback, fail-fast, tabel, persistensi lintas instance, resume, dan health).
+`.env` lokal sudah memuat `DATABASE_URL` dev dan `CHECKPOINTER_MODE=auto`;
+keduanya gitignored. `.env.example`, `specs/`, dan migrasi Laravel tidak
+diubah.

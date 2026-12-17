@@ -1,11 +1,12 @@
-"""LangGraph DAG engine (TASK-201, extended by TASK-202/203/204/205/206/207).
+"""LangGraph DAG engine (TASK-201, extended by TASK-202..208).
 
 Topologi mengikuti specs/03-SDD.md section 3.2, dengan tambahan node
 `conflict_resolver` dari specs/02-SRS.md section 6.3. Node evidence kini
 memanggil OCR gambar (TASK-204) dan parser PDF/DOCX (TASK-205); node
 verification memanggil threat lookup (TASK-206); node classification/risk
-menghitung skor 0-100 secara deterministik (TASK-207). PDF report masih
-kerangka sampai TASK-209.
+menghitung skor 0-100 (TASK-207). Gate HITL kini menyusun draf aksi dan
+mencatat keputusan/penolakan (TASK-208). PDF report masih kerangka sampai
+TASK-209.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from tools.ocr_vision_tool import ocr_vision_tool
 from tools.threat_lookup_tool import threat_lookup_tool
 
 from .conflict import detect_conflict, resolve_conflict_node
+from .hitl import decision_is_logged, feedback_from_decision_log, rejection_note
 from .orchestrator import orchestrator_node
 from .risk_analysis import classify_threat, compute_risk
 
@@ -253,15 +255,31 @@ def classification_risk_node(state: AgentSharedState) -> dict[str, Any]:
 
 
 def response_mitigation_node(state: AgentSharedState) -> dict[str, Any]:
-    """Draft the minimal approvable action until TASK-208 owns this node."""
+    """Draft approvable mitigation actions from factual findings (TASK-208)."""
     if state.proposed_actions:
         return {}
+
+    blacklisted = [
+        result.entity
+        for result in state.verification_results
+        if result.is_blacklisted and result.source != "safe_browsing"
+    ]
+    action_type = (
+        "GENERATE_REPORT_AND_BLACKLIST" if blacklisted else "GENERATE_REPORT"
+    )
+    level = state.risk_assessment.level
+    payload = {
+        "report_id": state.report_id,
+        "risk_score": state.risk_assessment.score,
+        "risk_level": getattr(level, "value", level),
+        "entities": blacklisted,
+    }
     return {
         "proposed_actions": [
             {
                 "action_id": f"act-{state.report_id}",
-                "action_type": "GENERATE_REPORT",
-                "payload": {},
+                "action_type": action_type,
+                "payload": payload,
                 "requires_approval": True,
             }
         ]
@@ -269,8 +287,15 @@ def response_mitigation_node(state: AgentSharedState) -> dict[str, Any]:
 
 
 def hitl_gate_node(state: AgentSharedState) -> dict[str, Any]:
-    """Pause point. The graph is compiled with `interrupt_before` on this node."""
-    return {}
+    """Pause point with `interrupt_before`; records the decision (BR-04, TASK-208)."""
+    status = getattr(state.approval_status, "value", state.approval_status)
+    if status == "PENDING":
+        raise ValueError("HITL gate reached while approval_status is still PENDING")
+    if decision_is_logged(state, status):
+        return {}
+    # Direct `update_state` callers bypass apply_decision; keep an audit trail.
+    entry = f"hitl_decision:{status}:{state.report_id}:"
+    return {"error_log": [*state.error_log, entry]}
 
 
 def report_generator_node(state: AgentSharedState) -> dict[str, Any]:
@@ -279,8 +304,15 @@ def report_generator_node(state: AgentSharedState) -> dict[str, Any]:
 
 
 def audit_log_cancel_node(state: AgentSharedState) -> dict[str, Any]:
-    """Placeholder for the append-only cancel audit entry (TASK-208)."""
-    return {}
+    """Append-only rejection note in the state audit trail (TASK-208)."""
+    feedback = feedback_from_decision_log(state, "REJECTED")
+    note = rejection_note(state.report_id, feedback)
+    if note in state.error_log:
+        return {}
+    update: dict[str, Any] = {"error_log": [*state.error_log, note]}
+    if state.pdf_report_url:
+        update["pdf_report_url"] = None
+    return update
 
 
 def route_evidence(state: AgentSharedState) -> str:

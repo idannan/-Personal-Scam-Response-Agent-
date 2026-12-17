@@ -10,8 +10,9 @@ terstruktur.
 > Pydantic antaragen (TASK-106), DAG engine LangGraph di FastAPI
 > (TASK-201), orchestrator routing + conflict resolver (TASK-202),
 > PostgreSQL checkpointer (TASK-203), OCR/Vision tool Gemini (TASK-204),
-> document parser PDF/DOCX (TASK-205), threat lookup (TASK-206), dan
-> classification/risk analysis deterministik (TASK-207).
+> document parser PDF/DOCX (TASK-205), threat lookup (TASK-206),
+> classification/risk analysis deterministik (TASK-207), dan HITL approval
+> gate + endpoint keputusan (TASK-208).
 > Rincian produk dan desain berada di folder [`specs/`](specs/).
 
 ## Spesifikasi
@@ -502,6 +503,41 @@ blacklist; risk assessment yang sudah terisi tidak dihitung ulang (idempoten
 saat resume checkpoint). `graph/conflict.py`, `models/state.py`, backend,
 `main.py`, dan `docs/openapi.yaml` tidak diubah.
 
-Suite sekarang **84 test**: 9 state + 7 graph + 8 orchestrator + 7 conflict
-resolver + 8 checkpointer + 7 OCR tool + 4 OCR node + 9 document parser +
-9 threat lookup + 4 verification node + 12 risk analysis.
+Suite setelah TASK-207 berjumlah **84 test**: 9 state + 7 graph + 8
+orchestrator + 7 conflict resolver + 8 checkpointer + 7 OCR tool + 4 OCR node
++ 9 document parser + 9 threat lookup + 4 verification node + 12 risk analysis.
+
+## HITL approval gate & endpoint keputusan (TASK-208)
+
+`interrupt_before=[HITL_GATE]` sebenarnya sudah aktif sejak TASK-201; TASK-208
+melengkapi semantiknya. `graph/hitl.py` berisi helper murni untuk tiga
+keputusan SRS:225 — `APPROVED`, `REJECTED`, `MODIFIED` — termasuk validasi
+BR-04 (aksi berisiko tidak boleh `requires_approval=False`), `approval_id()`
+deterministik untuk event `hitl_approval_required` (SDD:287), dan merge JSON
+`user_feedback` ke payload aksi saat `MODIFIED` (OpenAPI:379).
+
+`response_mitigation_node()` kini menyusun draf nyata: `GENERATE_REPORT`,
+atau `GENERATE_REPORT_AND_BLACKLIST` bila ada rekening/HP yang masuk blacklist
+dari TASK-206. Semua draf memuat `report_id`, `risk_score`, `risk_level`, dan
+daftar entitas. `hitl_gate_node()` mencatat `hitl_decision:` ke `error_log`,
+sedangkan `audit_log_cancel_node()` menulis `hitl_rejected:` sekali saat
+penolakan. Keduanya idempoten untuk resume checkpoint.
+
+`main.py` menyediakan `POST /api/v1/investigations/{report_id}/approve`
+sesuai SDD:290-310: body `approval_id`, `decision`, opsional `user_feedback`;
+respons 200 + `investigation_status: processing` setelah `graph.update_state`
+dan `graph.invoke(None, ...)`. Error: 404 thread tidak ada, 409 sudah diputus /
+`approval_id` tidak cocok, 422 decision invalid atau field asing. **Agent
+service memakai `report_id` sebagai `thread_id` LangGraph** (SDD:202) — konvensi
+ini dipakai endpoint approve. Tidak ada registry in-memory yang hilang saat
+restart.
+
+Tulisan ke tabel `approvals` sengaja **belum** dilakukan: `approvals.investigation_id`
+adalah FK UUID yang belum tersedia di shared state. `approval_record()` di
+`graph/hitl.py` menjadi seam bagi TASK-302/Laravel untuk menyimpan keputusan
+tanpa mengubah graph. Frontend (TASK-307) dan SSE (TASK-303) juga tidak
+disentuh. Tidak ada dependency/env/field state baru; `specs/` dan
+`docs/openapi.yaml` tidak berubah. Versi FastAPI naik ke `0.4.0`.
+
+Suite sekarang **106 test**: 84 sebelumnya + 14 HITL helper + 8 endpoint
+approve. Semua dijalankan offline tanpa API/DB call nyata.

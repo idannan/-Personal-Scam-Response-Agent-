@@ -539,5 +539,36 @@ tanpa mengubah graph. Frontend (TASK-307) dan SSE (TASK-303) juga tidak
 disentuh. Tidak ada dependency/env/field state baru; `specs/` dan
 `docs/openapi.yaml` tidak berubah. Versi FastAPI naik ke `0.4.0`.
 
-Suite sekarang **106 test**: 84 sebelumnya + 14 HITL helper + 8 endpoint
-approve. Semua dijalankan offline tanpa API/DB call nyata.
+Suite setelah TASK-208 berjumlah **106 test**: 84 sebelumnya + 14 HITL helper
++ 8 endpoint approve. Semua dijalankan offline tanpa API/DB call nyata.
+
+## Report Generator Agent & PDF laporan resmi (TASK-209)
+
+`tools/pdf_report_tool.py` mengimplementasikan kontrak SRS:295-301:
+`pdf_report_tool(investigation_state)` menghasilkan `pdf_file_path`,
+`download_url`, dan `checksum` SHA-256. Isi dokumen mengikuti PRD:141 dan
+FSD:157-162: identifikasi laporan, ringkasan, temuan bukti (entitas + hasil
+verifikasi + berkas), penilaian risiko (skor/level/confidence/indikator), dan
+log persetujuan (keputusan + catatan pengguna). Semua teks di-escape sebelum
+diberikan ke ReportLab agar tidak menjadi markup.
+
+`reportlab==5.1.3` ditambahkan ke `requirements.txt` dan dipakai lewat Platypus
+(`SimpleDocTemplate`, `Paragraph`). PDF ditulis ke
+`apps/agent-service/storage/reports/<report_id>.pdf` yang sudah di-gitignore.
+`download_url` diisi kontrak `/api/v1/reports/{report_id}/download`
+(OpenAPI:263); endpoint unduh berauth dan private storage tetap menjadi bagian
+TASK-303, jadi tidak ada endpoint publik yang membocorkan PII sekarang.
+
+Satu field additive ditambahkan ke `AgentSharedState`: `pdf_checksum`
+(SRS:299). `report_generator_node()` kini memanggil tool, menyimpan
+`pdf_report_url` + `pdf_checksum`, dan menulis `pdf_generated:` ke `error_log`.
+Node idempoten bila URL sudah ada. **BR-04 ditegakkan di tool**: tanpa status
+`APPROVED`/`MODIFIED` _dan_ jejak `hitl_decision:` di audit trail, tidak ada
+berkas yang dibuat — node hanya mencatat `pdf_report_error:`. Kegagalan render
+juga degradasi, tidak menggagalkan graph.
+
+Test baru: 11 test tool + 4 test node/end-to-end, semuanya offline (render
+dipatch ke direktori sementara; `pypdf` hanya membaca berkas lokal). Alur
+`approve → PDF` diuji sampai state akhir. Suite sekarang **121 test**. `specs/`,
+OpenAPI, backend, frontend, dan `.env` tidak berubah. Versi FastAPI tetap
+`0.4.0`. Belum di-commit.

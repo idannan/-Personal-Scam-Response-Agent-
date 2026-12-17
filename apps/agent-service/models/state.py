@@ -131,6 +131,8 @@ class AgentSharedState(StrictModel):
     conflict_note: str | None = None
     # SDD:211-212 — terminal artefacts and failure trail.
     pdf_report_url: str | None = None
+    # TASK-209 — checksum of the generated PDF (SRS:299).
+    pdf_checksum: str | None = None
     error_log: list[str] = Field(default_factory=list)
 
     @field_validator("version")

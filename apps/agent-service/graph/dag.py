@@ -1,12 +1,11 @@
-"""LangGraph DAG engine (TASK-201, extended by TASK-202..208).
+"""LangGraph DAG engine (TASK-201, extended by TASK-202..209).
 
 Topologi mengikuti specs/03-SDD.md section 3.2, dengan tambahan node
 `conflict_resolver` dari specs/02-SRS.md section 6.3. Node evidence kini
 memanggil OCR gambar (TASK-204) dan parser PDF/DOCX (TASK-205); node
 verification memanggil threat lookup (TASK-206); node classification/risk
-menghitung skor 0-100 (TASK-207). Gate HITL kini menyusun draf aksi dan
-mencatat keputusan/penolakan (TASK-208). PDF report masih kerangka sampai
-TASK-209.
+menghitung skor 0-100 (TASK-207). Gate HITL menyusun draf aksi dan mencatat
+keputusan (TASK-208); node report menghasilkan PDF resmi (TASK-209).
 """
 
 from __future__ import annotations
@@ -21,6 +20,7 @@ from models import state as state_models
 from models.state import AgentSharedState, ApprovalStatus, RoutingDecision
 from tools.document_parser_tool import document_parser_tool
 from tools.ocr_vision_tool import ocr_vision_tool
+from tools.pdf_report_tool import pdf_report_tool
 from tools.threat_lookup_tool import threat_lookup_tool
 
 from .conflict import detect_conflict, resolve_conflict_node
@@ -299,8 +299,25 @@ def hitl_gate_node(state: AgentSharedState) -> dict[str, Any]:
 
 
 def report_generator_node(state: AgentSharedState) -> dict[str, Any]:
-    """Placeholder for PDF generation and blacklist registration (TASK-209)."""
-    return {}
+    """Render the official incident PDF after approval (TASK-209, BR-04)."""
+    if state.pdf_report_url:
+        return {}
+
+    result = pdf_report_tool.invoke({"investigation_state": state.model_dump()})
+    if not isinstance(result, dict):
+        result = {}
+    if result.get("error") or not result.get("pdf_file_path"):
+        message = result.get("error") or "unknown PDF generation error"
+        return {"error_log": [*state.error_log, f"pdf_report_error:{message}"]}
+
+    return {
+        "pdf_report_url": result["download_url"],
+        "pdf_checksum": result.get("checksum"),
+        "error_log": [
+            *state.error_log,
+            f"pdf_generated:{result['pdf_file_path']}:{result.get('checksum') or ''}",
+        ],
+    }
 
 
 def audit_log_cancel_node(state: AgentSharedState) -> dict[str, Any]:

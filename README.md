@@ -10,7 +10,8 @@ terstruktur.
 > Pydantic antaragen (TASK-106), DAG engine LangGraph di FastAPI
 > (TASK-201), orchestrator routing + conflict resolver (TASK-202),
 > PostgreSQL checkpointer (TASK-203), OCR/Vision tool Gemini (TASK-204),
-> document parser PDF/DOCX (TASK-205), dan threat lookup (TASK-206).
+> document parser PDF/DOCX (TASK-205), threat lookup (TASK-206), dan
+> classification/risk analysis deterministik (TASK-207).
 > Rincian produk dan desain berada di folder [`specs/`](specs/).
 
 ## Spesifikasi
@@ -473,7 +474,34 @@ dan `is_blacklisted` sudah sesuai.
 
 `.env` lokal tidak disentuh; hanya `.env.example` yang diperbarui. `specs/`,
 `main.py`, `docs/openapi.yaml`, dan dependency Python tidak berubah. Satu-satunya
-perubahan backend adalah migration blacklist di atas. Suite sekarang
-**72 test**: 9 state + 7 graph + 8 orchestrator + 7 conflict resolver + 8
-checkpointer + 7 OCR tool + 4 OCR node + 9 document parser + 9 threat lookup
-+ 4 verification node.
+perubahan backend adalah migration blacklist di atas.
+
+## Classification & Risk Analysis (TASK-207)
+
+`apps/agent-service/graph/risk_analysis.py` mengisi
+`classification_risk_node()` di `graph/dag.py`. Skor 0–100 dihitung
+deterministik: **70 poin** untuk temuan teknis `verification_results`
+(is_blacklisted) dan **maksimal 30 poin** dari aturan keyword teks — persis
+mewujudkan BR-03 (FSD:267) bahwa bukti faktual berbobot 70%. Level mengikuti
+FSD:111-119: `0-25 LOW`, `26-60 MEDIUM`, `61-100 HIGH`, dan `UNDETERMINED`
+bila tidak ada bukti teknis maupun indikator teks.
+
+Kategori classification memakai slug stabil: `phishing`, `fake_transfer`,
+`investment_scam`, `malicious_apk`, `netral`, `UNKNOWN` (SRS:251). Label
+manusia muncul di `indicators`, misalnya "Nomor … masuk blacklist (Fake
+Transfer, 5 laporan)" dan "Pesan meminta kode OTP/kata sandi atau login"
+(FSD:121). `confidence` dihitung terpisah dari `score` (PRD:119): 0.9 untuk
+blacklist, 0.85 untuk verifikasi konklusif, 0.6 untuk indikator teks, 0.2
+bila hanya ada teks, 0.0 bila kosong. Hasil `Unverified` dari TASK-206 tidak
+dianggap aman — tetap jadi indikator "belum terverifikasi" dan `UNDETERMINED`.
+
+Node **tidak memanggil Gemini/API/DB** dan tidak menambah dependency, env var,
+atau field state baru. Classification yang sudah ada sengaja dipertahankan
+supaya conflict resolver (SRS:341) masih mendeteksi `netral` vs domain
+blacklist; risk assessment yang sudah terisi tidak dihitung ulang (idempoten
+saat resume checkpoint). `graph/conflict.py`, `models/state.py`, backend,
+`main.py`, dan `docs/openapi.yaml` tidak diubah.
+
+Suite sekarang **84 test**: 9 state + 7 graph + 8 orchestrator + 7 conflict
+resolver + 8 checkpointer + 7 OCR tool + 4 OCR node + 9 document parser +
+9 threat lookup + 4 verification node + 12 risk analysis.

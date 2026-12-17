@@ -1,10 +1,11 @@
-"""LangGraph DAG engine (TASK-201, extended by TASK-202/203/204/205/206).
+"""LangGraph DAG engine (TASK-201, extended by TASK-202/203/204/205/206/207).
 
 Topologi mengikuti specs/03-SDD.md section 3.2, dengan tambahan node
 `conflict_resolver` dari specs/02-SRS.md section 6.3. Node evidence kini
 memanggil OCR gambar (TASK-204) dan parser PDF/DOCX (TASK-205); node
-verification memanggil threat lookup (TASK-206). Risk scoring dan PDF report
-masih kerangka sampai TASK-209.
+verification memanggil threat lookup (TASK-206); node classification/risk
+menghitung skor 0-100 secara deterministik (TASK-207). PDF report masih
+kerangka sampai TASK-209.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from tools.threat_lookup_tool import threat_lookup_tool
 
 from .conflict import detect_conflict, resolve_conflict_node
 from .orchestrator import orchestrator_node
+from .risk_analysis import classify_threat, compute_risk
 
 ORCHESTRATOR = "orchestrator"
 EVIDENCE_OCR = "evidence_ocr"
@@ -234,8 +236,20 @@ def verification_node(state: AgentSharedState) -> dict[str, Any]:
 
 
 def classification_risk_node(state: AgentSharedState) -> dict[str, Any]:
-    """Placeholder for risk scoring 0-100 and indicators (TASK-207)."""
-    return {}
+    """Classify the report and score risk 0-100 (TASK-207).
+
+    A meaningful existing classification and an already-completed risk
+    assessment are preserved so a resumed checkpoint and the conflict
+    resolver keep their inputs (SRS:341, PRD:236).
+    """
+    update: dict[str, Any] = {}
+    classification = classify_threat(state)
+    if classification != state.classification:
+        update["classification"] = classification.model_dump()
+    assessment = compute_risk(state)
+    if assessment != state.risk_assessment:
+        update["risk_assessment"] = assessment.model_dump()
+    return update
 
 
 def response_mitigation_node(state: AgentSharedState) -> dict[str, Any]:

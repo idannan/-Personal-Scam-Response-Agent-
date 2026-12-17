@@ -1,9 +1,9 @@
-"""LangGraph DAG engine (TASK-201, extended by TASK-202/203/204).
+"""LangGraph DAG engine (TASK-201, extended by TASK-202/203/204/205).
 
 Topologi mengikuti specs/03-SDD.md section 3.2, dengan tambahan node
-`conflict_resolver` dari specs/02-SRS.md section 6.3. Node OCR gambar
-sudah nyata sejak TASK-204; threat lookup, risk scoring, dan PDF masih
-berupa kerangka deterministik sampai TASK-209.
+`conflict_resolver` dari specs/02-SRS.md section 6.3. Node evidence kini
+memanggil OCR gambar (TASK-204) dan parser PDF/DOCX (TASK-205); threat
+lookup, risk scoring, dan PDF report masih kerangka sampai TASK-209.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from langgraph.graph import END, START, StateGraph
 
 from models import state as state_models
 from models.state import AgentSharedState, ApprovalStatus, RoutingDecision
+from tools.document_parser_tool import document_parser_tool
 from tools.ocr_vision_tool import ocr_vision_tool
 
 from .conflict import detect_conflict, resolve_conflict_node
@@ -87,6 +88,8 @@ def default_checkpointer() -> MemorySaver:
 
 _ENTITY_FIELDS = ("bank_accounts", "phone_numbers", "urls", "names")
 _IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tiff")
+_DOCUMENT_EXTENSIONS = (".pdf", ".docx")
+_DOCUMENT_MIME_MARKERS = ("application/pdf", "wordprocessingml")
 
 
 def _is_image_evidence(item: Any) -> bool:
@@ -95,33 +98,49 @@ def _is_image_evidence(item: Any) -> bool:
     return mime.startswith("image/") or path.endswith(_IMAGE_EXTENSIONS)
 
 
+def _is_document_evidence(item: Any) -> bool:
+    mime = str(item.mime_type).lower()
+    path = str(item.file_path).lower()
+    return any(marker in mime for marker in _DOCUMENT_MIME_MARKERS) or path.endswith(
+        _DOCUMENT_EXTENSIONS
+    )
+
+
 def _dedupe_strings(values: list[str]) -> list[str]:
     cleaned = (str(value).strip() for value in values if str(value).strip())
     return list(dict.fromkeys(cleaned))
 
 
 def evidence_ocr_node(state: AgentSharedState) -> dict[str, Any]:
-    """Run ocr_vision_tool on image evidence (TASK-204).
+    """Run OCR for images and the document parser for PDF/DOCX (TASK-204/205).
 
-    PDF/DOCX evidence is intentionally left for document_parser_tool in
-    TASK-205. Failures are recorded in ``error_log`` instead of aborting
+    Both tools return the same entity keys, so they share one merge path.
+    Failures and structural warnings go to ``error_log`` instead of aborting
     the investigation (PRD:236 graceful degradation).
     """
     patches: list[dict[str, Any]] = []
-    errors: list[str] = []
+    issues: list[str] = []
 
     for item in state.evidence_list:
-        if not _is_image_evidence(item):
+        if _is_image_evidence(item):
+            result = ocr_vision_tool.invoke({"image_path": item.file_path})
+        elif _is_document_evidence(item):
+            result = document_parser_tool.invoke(
+                {"file_path": item.file_path, "mime_type": item.mime_type}
+            )
+        else:
             continue
-        result = ocr_vision_tool.invoke({"image_path": item.file_path})
+
         if not isinstance(result, dict):
             result = {}
         if result.get("error"):
-            errors.append(f"{item.file_path}: {result['error']}")
+            issues.append(f"{item.file_path}: {result['error']}")
             continue
+        for warning in result.get("structural_warnings") or []:
+            issues.append(f"document_warning:{item.file_path}: {warning}")
         patches.append(result)
 
-    if not patches and not errors:
+    if not patches and not issues:
         return {}
 
     update: dict[str, Any] = {}
@@ -142,10 +161,8 @@ def evidence_ocr_node(state: AgentSharedState) -> dict[str, Any]:
         entities["raw_text"] = "\n".join(text for text in texts if text)
         update["extracted_entities"] = entities
 
-    if errors:
-        update["error_log"] = [*state.error_log, *errors]
-    elif patches:
-        update["error_log"] = list(state.error_log)
+    if issues:
+        update["error_log"] = [*state.error_log, *issues]
     return update
 
 

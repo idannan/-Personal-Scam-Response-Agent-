@@ -54,7 +54,7 @@ class OCRNodeTest(unittest.TestCase):
         self.assertEqual(updated.extracted_entities.raw_text, "Awal.\nTeks A\nTeks B")
         self.assertEqual(updated.error_log, [])
 
-    def test_pdf_and_docx_are_left_for_task_205(self) -> None:
+    def test_pdf_and_docx_are_parsed_by_document_tool(self) -> None:
         current = state(
             [
                 evidence("/tmp/a.pdf", "application/pdf"),
@@ -64,9 +64,59 @@ class OCRNodeTest(unittest.TestCase):
                 ),
             ]
         )
-        with patch("graph.dag.ocr_vision_tool") as tool:
-            self.assertEqual(evidence_ocr_node(current), {})
-        tool.invoke.assert_not_called()
+        document_patch = {
+            "bank_accounts": ["555"],
+            "phone_numbers": [],
+            "urls": [],
+            "names": ["BCA"],
+            "extracted_text": "Isi dokumen",
+            "raw_text": "Isi dokumen",
+            "metadata": {"page_count": 1},
+            "structural_warnings": [],
+        }
+        with patch("graph.dag.ocr_vision_tool") as ocr, patch(
+            "graph.dag.document_parser_tool"
+        ) as parser:
+            parser.invoke.side_effect = [document_patch, document_patch]
+            patch_result = evidence_ocr_node(current)
+
+        updated = current.apply_update(patch_result)
+        ocr.invoke.assert_not_called()
+        self.assertEqual(parser.invoke.call_count, 2)
+        self.assertEqual(
+            parser.invoke.call_args_list[0].args[0],
+            {"file_path": "/tmp/a.pdf", "mime_type": "application/pdf"},
+        )
+        self.assertEqual(updated.extracted_entities.bank_accounts, ["555"])
+        self.assertEqual(updated.extracted_entities.names, ["BCA"])
+        self.assertEqual(updated.extracted_entities.raw_text, "Isi dokumen\nIsi dokumen")
+        self.assertEqual(updated.error_log, [])
+
+    def test_document_warning_is_logged_and_text_still_merged(self) -> None:
+        current = state([evidence("/tmp/a.pdf", "application/pdf")])
+        document_patch = {
+            "bank_accounts": [],
+            "phone_numbers": [],
+            "urls": [],
+            "names": [],
+            "extracted_text": "Isi scan",
+            "raw_text": "Isi scan",
+            "metadata": {"page_count": 1},
+            "structural_warnings": ["no_text_layer"],
+        }
+        with patch("graph.dag.ocr_vision_tool") as ocr, patch(
+            "graph.dag.document_parser_tool"
+        ) as parser:
+            parser.invoke.return_value = document_patch
+            patch_result = evidence_ocr_node(current)
+
+        updated = current.apply_update(patch_result)
+        ocr.invoke.assert_not_called()
+        self.assertEqual(updated.extracted_entities.raw_text, "Isi scan")
+        self.assertEqual(
+            updated.error_log,
+            ["document_warning:/tmp/a.pdf: no_text_layer"],
+        )
 
     def test_ocr_failure_is_logged_without_aborting(self) -> None:
         current = state([evidence("/tmp/missing.png", "image/png")])

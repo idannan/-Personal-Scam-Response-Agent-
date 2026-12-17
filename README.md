@@ -9,8 +9,8 @@ terstruktur.
 > PostgreSQL (TASK-104), kontrak API OpenAPI (TASK-105), shared state
 > Pydantic antaragen (TASK-106), DAG engine LangGraph di FastAPI
 > (TASK-201), orchestrator routing + conflict resolver (TASK-202),
-> PostgreSQL checkpointer (TASK-203), dan OCR/Vision tool Gemini
-> (TASK-204).
+> PostgreSQL checkpointer (TASK-203), OCR/Vision tool Gemini (TASK-204),
+> dan document parser PDF/DOCX (TASK-205).
 > Rincian produk dan desain berada di folder [`specs/`](specs/).
 
 ## Spesifikasi
@@ -354,9 +354,9 @@ exception (SDD:338-339). `GEMINI_MAX_RETRIES=3` berarti **3 attempt total**
 turun ke `8`, sehingga worst case ≈ 25,5 detik dan masih masuk batas
 PRD:228 (30 detik).
 
-`evidence_ocr_node()` di `graph/dag.py` sekarang memanggil tool hanya untuk
-bukti `image/*`. PDF/DOCX sengaja dilewati dan menjadi bagian TASK-205.
-Hasil dari beberapa gambar digabung dengan dedupe urutan, `raw_text`
+`evidence_ocr_node()` di `graph/dag.py` memanggil tool untuk bukti
+`image/*`; PDF/DOCX kini ditangani oleh `document_parser_tool` (TASK-205).
+Hasil dari beberapa berkas digabung dengan dedupe urutan, `raw_text`
 digabung, dan kegagalan dicatat ke `error_log` tanpa menghentikan graph.
 
 Soal biaya: `gemini-3.8-flash` memiliki Free Tier di Gemini API, namun
@@ -380,6 +380,52 @@ Dependency baru: `google-genai==3.10.0`, `pillow==13.0.0`,
 `cryptography==46.0.7` (wheel; versi terbaru butuh build Rust di mesin ini),
 `google-auth==2.63.7`, `tenacity==9.1.4`, dan transitivesnya. `.env.example`
 kini memakai `gemini-3.8-flash`/timeout `8`; variabel Supabase tidak
-diubah. Suite sekarang **49 test**: 9 state + 7 graph + 8 orchestrator + 7
-conflict resolver + 8 checkpointer + 7 OCR tool + 3 OCR node. `main.py`,
-`docs/openapi.yaml`, `specs/`, dan backend tidak disentuh di task ini.
+diubah. Suite saat itu berjumlah **49 test**: 9 state + 7 graph + 8
+orchestrator + 7 conflict resolver + 8 checkpointer + 7 OCR tool + 3 OCR
+node. `main.py`, `docs/openapi.yaml`, `specs/`, dan backend tidak disentuh
+di task ini.
+
+## Document parser PDF/DOCX (TASK-205)
+
+`apps/agent-service/tools/document_parser_tool.py` mengimplementasikan
+`@tool document_parser_tool(file_path: str, mime_type: str = "") -> dict`
+sesuai kontrak SRS:279-285. SDD tidak memberi signature khusus untuk tool
+ini, jadi polanya mengikuti `ocr_vision_tool` (TASK-204) dengan satu
+perbedaan penting: parsing **lokal dan deterministik**, tanpa Gemini, retry,
+atau pengiriman data ke API eksternal.
+
+Tool mengembalikan superset dari kontrak SRS:
+`raw_text`, `metadata`, `structural_warnings`, plus `bank_accounts`,
+`phone_numbers`, `urls`, `names`, dan `extracted_text` (alias `raw_text`).
+Superset ini dipilih supaya `evidence_ocr_node()` bisa memakai satu jalur
+penggabungan `ExtractedEntities` untuk gambar maupun dokumen. Nomor HP
+tidak ikut dihitung sebagai nomor rekening; `names` hanya diambil dari label
+eksplisit seperti `Nama:` / `Bank:` atau `author` yang tampak seperti nama,
+bukan dari NER heuristics.
+
+Metadata PDF berisi `page_count`, `title`, `author`, `producer`, dan
+`encrypted`; metadata DOCX berisi `paragraph_count`, `table_count`, `author`,
+`title`, `created`, dan `modified`. Metadata dikembalikan tool dan diuji,
+tetapi **tidak ditambahkan ke `AgentSharedState`** supaya kontrak state dan
+checkpoint tidak berubah di task ini. Structural warning yang dikenal:
+`no_text_layer`, `encrypted_pdf_empty_password`, `partial_extraction`,
+`empty_document`, `oversized_file`, dan `unsupported_type`.
+
+`evidence_ocr_node()` sekarang mendispatches bukti: `image/*` ke
+`ocr_vision_tool`, PDF/DOCX ke `document_parser_tool`, sisanya (termasuk
+TXT) dilewati. Warning dicatat ke `error_log` dengan prefix
+`document_warning:`, error tetap dicatat dengan prefix path berkas. Nama
+node `EVIDENCE_OCR` tidak diubah agar topologi TASK-201/202 dan ERD:151
+tetap konsisten.
+
+PDF hasil scan yang tanpa text layer **tidak** di-OCR otomatis; tool hanya
+memberi warning `no_text_layer`. Fallback butuh render halaman dan dependency
+baru, serta berisiko melewati batas 10 detik PRD:226. Hook
+`prepare_document()` sudah disiapkan sebagai seam redaction TASK-401,
+tetapi saat ini masih no-op.
+
+Dependency baru: `pypdf==7.4.0`, `python-docx==1.2.0`, dan `lxml==6.2.1`.
+Tidak ada perubahan `.env`/`.env.example`, `main.py`, `docs/openapi.yaml`,
+`specs/`, atau backend. Suite sekarang **59 test**: 9 state + 7 graph + 8
+orchestrator + 7 conflict resolver + 8 checkpointer + 7 OCR tool + 4 OCR
+node + 9 document parser.

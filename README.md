@@ -10,7 +10,7 @@ terstruktur.
 > Pydantic antaragen (TASK-106), DAG engine LangGraph di FastAPI
 > (TASK-201), orchestrator routing + conflict resolver (TASK-202),
 > PostgreSQL checkpointer (TASK-203), OCR/Vision tool Gemini (TASK-204),
-> dan document parser PDF/DOCX (TASK-205).
+> document parser PDF/DOCX (TASK-205), dan threat lookup (TASK-206).
 > Rincian produk dan desain berada di folder [`specs/`](specs/).
 
 ## Spesifikasi
@@ -429,3 +429,51 @@ Tidak ada perubahan `.env`/`.env.example`, `main.py`, `docs/openapi.yaml`,
 `specs/`, atau backend. Suite sekarang **59 test**: 9 state + 7 graph + 8
 orchestrator + 7 conflict resolver + 8 checkpointer + 7 OCR tool + 4 OCR
 node + 9 document parser.
+
+## Threat lookup URL & blacklist (TASK-206)
+
+`apps/agent-service/tools/threat_lookup_tool.py` mengimplementasikan
+`@tool threat_lookup_tool(entity_type: str, entity_value: str) -> dict`
+sesuai SDD:341-368. Alias yang diterima: `url`, `bank_account`/`account`, dan
+`phone`/`phone_number`. Hasil mengikuti SRS:287-293:
+`entity`, `source`, `is_blacklisted`, `threat_score`, `category`, dan
+`report_count`; field `error` hanya muncul saat graceful degradation.
+
+URL dicek ke **Google Safe Browsing Lookup API v4**
+(`threatMatches:find`) memakai `requests` yang sudah ada — tidak ada dependency
+Python baru. Threat types yang dipakai: `MALWARE` dan
+`SOCIAL_ENGINEERING`, platform `ANY_PLATFORM`. Env baru di `.env.example`:
+`GOOGLE_SAFE_BROWSING_API_KEY`, `SAFE_BROWSING_TIMEOUT_SECONDS=8`, dan
+`SAFE_BROWSING_MAX_RETRIES=3` (3 attempt total, backoff `0,5s`/`1s`).
+
+Rekening dan nomor HP dicek ke tabel `blacklist_entries`. Karena skema di
+SDD tidak memuat tabel ini meski SDD:361 mereferensikan model `Blacklist`,
+saya menambah migration backend
+`0001_01_01_000009_create_blacklist_entries_table.php` dengan kolom
+`entity_type`, `entity_value`, `scam_category`, `report_count`, dan constraint
+unique `(entity_type, entity_value)`. Tool mengaksesnya lewat `DATABASE_URL`
+dengan `psycopg`. Nomor dinormalisasi sebelum query: tanda baca dibuang dan
+`+62…` diubah ke `0…`, mengikuti FSD:95 bahwa HP juga ikut lookup blacklist.
+
+Skor mengikuti SDD: `0.95`/`Phishing Link` untuk URL malicious,
+`0.05`/`Clean` untuk URL yang terverifikasi aman, `1.0` untuk rekening/HP
+blacklisted dengan kategori dari DB, dan `0.0`/`Unreported` bila tidak
+ditemukan. Bedakan **`Clean`** (sudah diverifikasi aman) dengan
+**`Unverified`** (API key/DB gagal atau tabel belum ada): yang terakhir
+ber-skore `0.0`, membawa `error`, dan tetap dilog — tidak crash. `report_count`
+diambil dari DB; untuk Safe Browsing bernilai `0` karena API tidak menyediakan
+jumlah laporan komunitas.
+
+`verification_node()` di `graph/dag.py` kini mengisi `verification_results`
+dari `urls`, `bank_accounts`, dan `phone_numbers`. Entitas yang sudah ada
+di hasil verifikasi dilewati supaya resume checkpoint tidak mengulang lookup
+eksternal. Error dicatat ke `error_log` dengan prefix `verification_error:`.
+`conflict.py` tidak diubah karena `source` `safe_browsing`/`blacklist_db`
+dan `is_blacklisted` sudah sesuai.
+
+`.env` lokal tidak disentuh; hanya `.env.example` yang diperbarui. `specs/`,
+`main.py`, `docs/openapi.yaml`, dan dependency Python tidak berubah. Satu-satunya
+perubahan backend adalah migration blacklist di atas. Suite sekarang
+**72 test**: 9 state + 7 graph + 8 orchestrator + 7 conflict resolver + 8
+checkpointer + 7 OCR tool + 4 OCR node + 9 document parser + 9 threat lookup
++ 4 verification node.

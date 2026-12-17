@@ -1,9 +1,10 @@
-"""LangGraph DAG engine (TASK-201, extended by TASK-202/203/204/205).
+"""LangGraph DAG engine (TASK-201, extended by TASK-202/203/204/205/206).
 
 Topologi mengikuti specs/03-SDD.md section 3.2, dengan tambahan node
 `conflict_resolver` dari specs/02-SRS.md section 6.3. Node evidence kini
-memanggil OCR gambar (TASK-204) dan parser PDF/DOCX (TASK-205); threat
-lookup, risk scoring, dan PDF report masih kerangka sampai TASK-209.
+memanggil OCR gambar (TASK-204) dan parser PDF/DOCX (TASK-205); node
+verification memanggil threat lookup (TASK-206). Risk scoring dan PDF report
+masih kerangka sampai TASK-209.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from models import state as state_models
 from models.state import AgentSharedState, ApprovalStatus, RoutingDecision
 from tools.document_parser_tool import document_parser_tool
 from tools.ocr_vision_tool import ocr_vision_tool
+from tools.threat_lookup_tool import threat_lookup_tool
 
 from .conflict import detect_conflict, resolve_conflict_node
 from .orchestrator import orchestrator_node
@@ -90,6 +92,11 @@ _ENTITY_FIELDS = ("bank_accounts", "phone_numbers", "urls", "names")
 _IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tiff")
 _DOCUMENT_EXTENSIONS = (".pdf", ".docx")
 _DOCUMENT_MIME_MARKERS = ("application/pdf", "wordprocessingml")
+_VERIFICATION_TARGETS = (
+    ("url", "urls"),
+    ("bank_account", "bank_accounts"),
+    ("phone", "phone_numbers"),
+)
 
 
 def _is_image_evidence(item: Any) -> bool:
@@ -167,8 +174,63 @@ def evidence_ocr_node(state: AgentSharedState) -> dict[str, Any]:
 
 
 def verification_node(state: AgentSharedState) -> dict[str, Any]:
-    """Placeholder for threat_lookup_tool (TASK-206)."""
-    return {}
+    """Check extracted URLs, accounts and phones via threat_lookup_tool (TASK-206).
+
+    Existing results are skipped so a resumed checkpoint does not repeat paid
+    or external lookups. Failures still produce an ``Unverified`` result and
+    are logged without aborting the investigation (PRD:236).
+    """
+    results: list[dict[str, Any]] = [
+        result.model_dump() if hasattr(result, "model_dump") else dict(result)
+        for result in state.verification_results
+    ]
+    seen = {str(result.get("entity") or "") for result in results}
+    errors: list[str] = []
+
+    for entity_type, field in _VERIFICATION_TARGETS:
+        for value in getattr(state.extracted_entities, field):
+            value = str(value).strip()
+            if not value or value in seen:
+                continue
+            seen.add(value)
+
+            patch = threat_lookup_tool.invoke(
+                {"entity_type": entity_type, "entity_value": value}
+            )
+            if not isinstance(patch, dict):
+                patch = {}
+
+            details: dict[str, Any] = {
+                "category": patch.get("category") or "",
+                "report_count": patch.get("report_count") or 0,
+            }
+            if patch.get("error"):
+                details["error"] = patch["error"]
+                errors.append(f"{value}: {patch['error']}")
+
+            results.append(
+                {
+                    "source": patch.get("source")
+                    or ("safe_browsing" if entity_type == "url" else "blacklist_db"),
+                    "entity": patch.get("entity") or value,
+                    "is_blacklisted": bool(patch.get("is_blacklisted", False)),
+                    "threat_score": float(patch.get("threat_score") or 0.0),
+                    "details": details,
+                }
+            )
+
+    update: dict[str, Any] = {}
+    if results != [
+        result.model_dump() if hasattr(result, "model_dump") else dict(result)
+        for result in state.verification_results
+    ]:
+        update["verification_results"] = results
+    if errors:
+        update["error_log"] = [
+            *state.error_log,
+            *(f"verification_error:{error}" for error in errors),
+        ]
+    return update
 
 
 def classification_risk_node(state: AgentSharedState) -> dict[str, Any]:

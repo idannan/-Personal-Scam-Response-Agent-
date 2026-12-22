@@ -10,6 +10,8 @@ class Evidence extends Model
 {
     use HasUuids;
 
+    protected $table = 'evidences';
+
     public $timestamps = false;
 
     protected $fillable = [

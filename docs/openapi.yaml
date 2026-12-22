@@ -19,7 +19,7 @@ security:
   - bearerAuth: []
 tags:
   - name: Auth
-    description: JWT issuance (implementation in TASK-301)
+    description: JWT authentication & session lifecycle (TASK-301)
   - name: Reports
     description: Incident reporting, listing and evidence retrieval
   - name: Investigations
@@ -31,10 +31,9 @@ paths:
       operationId: registerUser
       summary: Register a new account
       description: |
-        Preliminary contract. Password must be at least 8 characters and
-        contain both letters and digits; email must be unique (FSD-01).
-        Implementation is scheduled for TASK-301.
-      x-status: planned
+        Password must be at least 8 characters and contain both letters and
+        digits; email must be unique (case-insensitive) and role always
+        defaults to `user` (FSD-01, TASK-301).
       security: []
       requestBody:
         required: true
@@ -63,10 +62,10 @@ paths:
       operationId: loginUser
       summary: Obtain a bearer JWT
       description: |
-        Preliminary contract; token lifetime and refresh behaviour are
-        finalised in TASK-301. The returned token is used as
+        Authenticates email and password and issues a signed Bearer JWT
+        containing `sub` (user UUID) and `role` claims (TASK-301). Default
+        TTL is 60 minutes (`JWT_TTL`). Send as
         `Authorization: Bearer <JWT_TOKEN>` on all protected endpoints.
-      x-status: planned
       security: []
       requestBody:
         required: true
@@ -80,26 +79,72 @@ paths:
           content:
             application/json:
               schema:
+                $ref: '#/components/schemas/AuthTokenResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /api/v1/auth/me:
+    get:
+      tags: [Auth]
+      operationId: getCurrentUser
+      summary: Get the authenticated user profile
+      responses:
+        '200':
+          description: Authenticated user profile
+          content:
+            application/json:
+              schema:
                 type: object
                 properties:
                   status:
                     type: string
                     example: success
                   data:
-                    type: object
-                    properties:
-                      token:
-                        type: string
-                        description: Signed JWT, sent as a bearer credential
-                      token_type:
-                        type: string
-                        example: Bearer
-                      user:
-                        $ref: '#/components/schemas/User'
+                    $ref: '#/components/schemas/User'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '422':
-          $ref: '#/components/responses/ValidationError'
+  /api/v1/auth/refresh:
+    post:
+      tags: [Auth]
+      operationId: refreshToken
+      summary: Rotate and refresh the bearer JWT
+      description: |
+        Invalidates (blacklists) the current JWT and returns a freshly
+        signed Bearer JWT within the configured refresh TTL window.
+      responses:
+        '200':
+          description: JWT refreshed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokenResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logoutUser
+      summary: Invalidate the current bearer JWT
+      description: |
+        Adds the bearer JWT to the revocation blacklist so subsequent
+        requests using that token return 401 Unauthorized.
+      responses:
+        '200':
+          description: Logged out
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: success
+                  message:
+                    type: string
+                    example: Successfully logged out.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /api/v1/reports:
     get:
       tags: [Reports]
@@ -443,6 +488,12 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Authenticated user lacks the required role or ownership (RBAC)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     NotFound:
       description: Report or investigation does not exist for this user
       content:
@@ -512,6 +563,27 @@ components:
         password:
           type: string
           format: password
+    AuthTokenResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          example: success
+        data:
+          type: object
+          properties:
+            token:
+              type: string
+              description: Signed JWT, sent as a bearer credential
+            token_type:
+              type: string
+              example: Bearer
+            expires_in:
+              type: integer
+              description: Token lifetime in seconds
+              example: 3600
+            user:
+              $ref: '#/components/schemas/User'
     CreateReportRequest:
       type: object
       required: [title, category, evidence_files]

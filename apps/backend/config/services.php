@@ -35,4 +35,11 @@ return [
         ],
     ],
 
+    'agent_queue' => [
+        'connection' => env('REDIS_INVESTIGATION_CONNECTION', 'default'),
+        'queue' => env('REDIS_INVESTIGATION_QUEUE', 'pulih:queue:investigations'),
+        'dead_letter_queue' => env('REDIS_DEAD_LETTER_QUEUE', 'pulih:queue:investigations:failed'),
+        'max_attempts' => (int) env('INVESTIGATION_MAX_ATTEMPTS', 3),
+    ],
+
 ];

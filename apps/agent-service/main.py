@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict
 from graph import HITL_GATE, CheckpointerInfo, build_graph, create_checkpointer
 from graph.hitl import approval_id, apply_decision
 from models.state import AgentSharedState
+from worker import queue_config
 
 
 @asynccontextmanager
@@ -54,10 +55,15 @@ def health() -> dict:
         "checkpointer_info",
         CheckpointerInfo(mode="memory", persistent=False, error="not initialized"),
     )
+    qcfg = queue_config()
     return {
         "status": "ok",
         "service": "agent-service",
         "checkpointer": info.as_dict(),
+        "queue": {
+            "name": qcfg["queue_name"],
+            "dead_letter_queue": qcfg["dead_letter_queue"],
+        },
     }
 
 

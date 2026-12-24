@@ -1,101 +1,155 @@
-import Image from "next/image";
+import Link from "next/link";
+import {
+  ArrowRight,
+  CheckCircle2,
+  FileSearch,
+  LockKeyhole,
+  ShieldCheck,
+  Workflow,
+} from "lucide-react";
 
-export default function Home() {
+import { PulihLogo } from "@/components/brand/PulihLogo";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+
+const AGENT_STEPS = [
+  {
+    title: "Orchestrator",
+    detail: "Mengurai laporan dan mengarahkan alur investigasi sesuai jenis bukti.",
+    icon: Workflow,
+  },
+  {
+    title: "Evidence & Verification",
+    detail: "Mengekstrak teks dari gambar/dokumen lalu memeriksa reputasi URL, rekening, dan HP.",
+    icon: FileSearch,
+  },
+  {
+    title: "Risk Analysis",
+    detail: "Menghitung skor 0–100 dengan bobot 70% bukti teknis dan indikator yang dapat diaudit.",
+    icon: ShieldCheck,
+  },
+  {
+    title: "Human Approval Gate",
+    detail: "Tindakan eksternal berhenti menunggu persetujuan manusia sebelum dijalankan.",
+    icon: CheckCircle2,
+  },
+] as const;
+
+export default function Home(): React.JSX.Element {
   return (
-    <div className="grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20 font-[family-name:var(--font-geist-sans)]">
-      <main className="flex flex-col gap-8 row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="https://nextjs.org/icons/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="list-inside list-decimal text-sm text-center sm:text-left font-[family-name:var(--font-geist-mono)]">
-          <li className="mb-2">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] px-1 py-0.5 rounded font-semibold">
-              src/app/page.tsx
-            </code>
-            .
-          </li>
-          <li>Save and see your changes instantly.</li>
-        </ol>
-
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="https://nextjs.org/icons/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:min-w-44"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
+    <main className="min-h-screen bg-pulih-bg text-pulih-text">
+      <header className="border-b border-pulih-border bg-pulih-surface/60">
+        <div className="mx-auto flex h-20 max-w-6xl items-center justify-between px-4 md:px-8">
+          <PulihLogo priority />
+          <div className="flex items-center gap-3">
+            <Button variant="ghost" asChild className="hidden sm:inline-flex">
+              <Link href="/dashboard">Dashboard</Link>
+            </Button>
+            <Button asChild>
+              <Link href="/reports/new">
+                Mulai Pelaporan Insiden
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            </Button>
+          </div>
         </div>
-      </main>
-      <footer className="row-start-3 flex gap-6 flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
+      </header>
+
+      <section className="mx-auto max-w-6xl px-4 py-16 md:px-8 md:py-24">
+        <div className="grid gap-10 lg:grid-cols-[1.2fr_0.8fr] lg:items-center">
+          <div className="space-y-6">
+            <Badge tone="blue">Agentic Digital Incident Response</Badge>
+            <h1 className="text-balance text-3xl font-bold leading-tight tracking-tight md:text-5xl">
+              Verifikasi insiden digital secara transparan, dengan manusia sebagai
+              keputusan akhir.
+            </h1>
+            <p className="max-w-2xl text-base leading-relaxed text-pulih-muted md:text-lg">
+              PULIH menggabungkan agen AI otonom, pemeriksaan reputasi faktual, dan
+              Human-in-the-Loop Approval. Unggah bukti penipuan, lihat alasan skor
+              risikonya, lalu setujui sendiri tindakan mitigasinya.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <Button size="lg" asChild>
+                <Link href="/reports/new">
+                  Mulai Pelaporan Insiden
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
+              </Button>
+              <Button size="lg" variant="outline" asChild>
+                <Link href="/dashboard">Lihat Dashboard</Link>
+              </Button>
+            </div>
+          </div>
+
+          <Card className="shadow-pulih-glow">
+            <CardHeader className="border-b border-pulih-border">
+              <CardTitle className="flex items-center gap-2 text-pulih-blue">
+                <LockKeyhole className="h-4 w-4" />
+                Privasi &amp; Otorisasi
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4 pt-5 text-sm text-pulih-muted">
+              <p>
+                Data sensitif seperti NIK, nomor kartu, CVV, PIN, dan OTP disensor
+                otomatis sebelum teks diproses model AI.
+              </p>
+              <div className="grid grid-cols-2 gap-3 border-t border-pulih-border pt-4">
+                <div className="rounded-lg bg-pulih-bg p-3">
+                  <p className="text-xs text-pulih-muted">Bobot bukti teknis</p>
+                  <p className="text-2xl font-bold text-pulih-blue">70%</p>
+                </div>
+                <div className="rounded-lg bg-pulih-bg p-3">
+                  <p className="text-xs text-pulih-muted">Aksi tanpa persetujuan</p>
+                  <p className="text-2xl font-bold text-pulih-green">0</p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      </section>
+
+      <section className="border-t border-pulih-border bg-pulih-surface/40">
+        <div className="mx-auto max-w-6xl px-4 py-14 md:px-8">
+          <div className="mb-8 space-y-2">
+            <Badge tone="green">Cara Kerja</Badge>
+            <h2 className="text-2xl font-bold md:text-3xl">
+              Multi-Agent AI &amp; Human-in-the-Loop Approval
+            </h2>
+            <p className="max-w-2xl text-sm text-pulih-muted">
+              Setiap tahap dapat ditelusuri: bukti technical lookup berbobot 70%,
+              indikator teks maksimal 30%, dan tidak ada aksi eksternal sebelum
+              disetujui pengguna.
+            </p>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {AGENT_STEPS.map(({ title, detail, icon: Icon }, index) => (
+              <Card key={title}>
+                <CardHeader className="pb-3">
+                  <div className="flex items-center justify-between">
+                    <Icon className="h-5 w-5 text-pulih-blue" />
+                    <span className="font-mono text-xs text-pulih-muted">
+                      0{index + 1}
+                    </span>
+                  </div>
+                  <CardTitle className="pt-2">{title}</CardTitle>
+                </CardHeader>
+                <CardContent className="text-xs leading-relaxed text-pulih-muted">
+                  {detail}
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <footer className="border-t border-pulih-border bg-pulih-bg">
+        <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-6 text-xs text-pulih-muted sm:flex-row sm:items-center sm:justify-between md:px-8">
+          <span>PULIH · Agentic Digital Incident Response Platform</span>
+          <span>Deep Navy · Sky Blue · Emerald Mint</span>
+        </div>
       </footer>
-    </div>
+    </main>
   );
 }

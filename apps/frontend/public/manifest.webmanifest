@@ -1,0 +1,17 @@
+{
+  "name": "PULIH — Agentic Digital Incident Response Platform",
+  "short_name": "PULIH",
+  "description": "Investigasi insiden digital transparan dengan Human-in-the-Loop Approval.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0E152D",
+  "theme_color": "#0E152D",
+  "icons": [
+    {
+      "src": "/logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

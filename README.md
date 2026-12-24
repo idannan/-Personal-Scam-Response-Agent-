@@ -617,3 +617,33 @@ endpoint ini hanya untuk lokal (`127.0.0.1`), bukan ekspos publik.
 Test baru: 11 event/broker + 6 endpoint SSE, semuanya offline. Suite sekarang
 **142 test**. `specs/`, OpenAPI, backend, frontend, dan `.env` tidak berubah.
 Versi FastAPI naik ke `0.5.0`. Belum di-commit.
+
+## Landing Page & Dashboard Pengguna (TASK-304)
+
+Frontend `apps/frontend` disesuaikan dengan `specs/design.md` v3.0 (token
+`logo.png`: `#0E152D`, `#16203B`, `#233154`, `#37A1D9`, `#30A479`) dan
+FSD §3.1:
+
+- Landing page `/`: Hero visi PULIH, CTA "Mulai Pelaporan Insiden", bagian
+  transparansi Multi-Agent AI & Human-in-the-Loop Approval, serta catatan
+  penyensoran PII. Tidak menjanjikan fitur yang belum tersedia.
+- Dashboard `/dashboard`: 4 stat card (Total, Diproses, Menunggu Persetujuan,
+  Selesai) dan daftar laporan (tabel padat desktop + card list mobile) dengan
+  Nomor Tiket, Judul/Kategori, Tanggal, Status badge berwarna, dan Skor Risiko.
+- Layout adaptif: `DesktopSidebar`, `AppHeader`, `MobileBottomNav` dengan
+  CTA gradasi blue→green serta `themeColor` `#0E152D` dan PWA manifest.
+- Komponen dasar bergaya Shadcn (`Button`, `Card`, `Badge`) memakai
+  `cva` + `Slot` + `cn()`, logo `public/logo.png` dan `ShieldIcon` SVG.
+  `logo.png` diproses menjadi PNG RGBA transparan (latar putih dihapus dari
+  tepi, margin kosong dipangkas, 512×512) agar menyatu dengan `#0E152D`;
+  `PulihLogo` memakai ukuran default 48px di header/sidebar.
+- Data memanggil `GET /api/v1/reports` nyata dengan `Authorization: Bearer`
+  dari `localStorage` (`pulih_token`). Karena `ReportResource` belum mengirim
+  `risk_score`, kolom Skor Risiko jujur menampilkan "Belum dinilai"; empty dan
+  error state tidak memakai data dummy.
+- Dependency baru frontend: `lucide-react`, `tailwindcss-animate`, `clsx`,
+  `tailwind-merge`, `class-variance-authority`, `@radix-ui/react-slot`.
+
+Validasi offline: `npx tsc --noEmit`, `npm run lint`, `npm run build` bersih.
+Tidak ada route stub untuk TASK-305+; `specs/`, agent-service, backend, dan
+`.env` tidak berubah. Belum di-commit.

@@ -557,7 +557,8 @@ diberikan ke ReportLab agar tidak menjadi markup.
 `apps/agent-service/storage/reports/<report_id>.pdf` yang sudah di-gitignore.
 `download_url` diisi kontrak `/api/v1/reports/{report_id}/download`
 (OpenAPI:263); endpoint unduh berauth dan private storage tetap menjadi bagian
-TASK-303, jadi tidak ada endpoint publik yang membocorkan PII sekarang.
+gateway Phase 4 (TASK-501/502), jadi tidak ada endpoint publik yang
+membocorkan PII sekarang.
 
 Satu field additive ditambahkan ke `AgentSharedState`: `pdf_checksum`
 (SRS:299). `report_generator_node()` kini memanggil tool, menyimpan
@@ -571,4 +572,48 @@ Test baru: 11 test tool + 4 test node/end-to-end, semuanya offline (render
 dipatch ke direktori sementara; `pypdf` hanya membaca berkas lokal). Alur
 `approve → PDF` diuji sampai state akhir. Suite sekarang **121 test**. `specs/`,
 OpenAPI, backend, frontend, dan `.env` tidak berubah. Versi FastAPI tetap
-`0.4.0`. Belum di-commit.
+`0.4.0`.
+
+## SSE progres agen real-time (TASK-303)
+
+`GET /api/v1/investigations/{report_id}/stream` di `main.py` menyediakan
+Server-Sent Events sesuai SDD:273-288 dan OpenAPI:338-412: wajib
+`Accept: text/event-stream`, header `Cache-Control: no-cache` dan
+`X-Accel-Buffering: no`, 406 bila Accept salah, 404 bila laporan belum ada di
+checkpointer/broker. `Last-Event-ID` dipakai untuk replay event yang terlewat
+saat koneksi putus; keepalive `: keepalive` dikirim tiap 15 detik, dan stream
+ditutup setelah `Pipeline completed`/`failed` (tetap terbuka saat
+`hitl_approval_required`).
+
+`graph/events.py` berisi `SSEBroker` (publish thread-safe, history ber-ID
+monotonik, subscriber per `report_id`) dan `run_graph_with_events()`. Fungsi
+terakhir memakai `graph.stream(..., stream_mode="updates")` bila tersedia dan
+**fallback ke `graph.invoke()`** bila tidak (menjaga test TASK-302 tetap hijau).
+Nama node internal diterjemahkan ke nama SDD (`Evidence_OCR_Agent`,
+`Verification_Agent`, `Classification_Risk_Agent`, `Response_Mitigation_Agent`,
+`Report_Generator_Agent`, dst.); event `Verification_Agent` membawa
+`threat_found`, dan interrupt diterjemahkan ke `hitl_approval_required`.
+Karena `updates` dipancarkan sesudah node selesai, hanya ada satu
+`agent_status: running` saat pipeline mulai/di-resume, lalu `completed` per
+node — tidak mengklaim `running` untuk node yang belum benar-benar berjalan.
+`worker.py` dan endpoint `/approve` memakai emitter yang sama sehingga progress
+initial maupun pasca-persetujuan masuk ke stream yang sama.
+
+**Mode transport:**
+- Default: in-process `SSEBroker` (offline, tanpa Redis tambahan).
+- `PULIH_SSE_REDIS=1`: `worker.py` standalone mempublikasikan event ke channel
+  Redis (`REDIS_SSE_CHANNEL`, default `pulih:sse:events`), lalu listener async
+  di lifespan FastAPI meneruskannya ke broker lokal. Ini menjembatani proses
+  worker dan API yang terpisah.
+- `PULIH_EMBED_WORKER=1`: menjalankan worker di thread dalam proses FastAPI
+  (dev), memakai `broker.publish_callback()` langsung.
+
+Autentikasi JWT/RBAC **belum** dipasang di agent-service; OpenAPI menandakan
+`bearerAuth` global yang karena itu tetap menjadi tanggung jawab gateway
+Laravel di Phase 4 (TASK-501/502). Path SSE sengaja identik agar frontend
+TASK-306/307 tidak perlu mengubah URL saat beralih ke gateway. Selama itu,
+endpoint ini hanya untuk lokal (`127.0.0.1`), bukan ekspos publik.
+
+Test baru: 11 event/broker + 6 endpoint SSE, semuanya offline. Suite sekarang
+**142 test**. `specs/`, OpenAPI, backend, frontend, dan `.env` tidak berubah.
+Versi FastAPI naik ke `0.5.0`. Belum di-commit.

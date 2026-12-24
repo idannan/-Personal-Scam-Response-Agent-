@@ -23,7 +23,7 @@ from typing import Any, Callable, Optional
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from graph import HITL_GATE, build_graph, create_checkpointer
-from graph.hitl import approval_id
+from graph.events import publish_redis_event, run_graph_with_events, sse_redis_enabled
 from models.state import AgentSharedState, EvidenceItem
 
 logger = logging.getLogger(__name__)
@@ -171,40 +171,18 @@ class InvestigationWorker:
         config = {"configurable": {"thread_id": thread_id}}
         state = job.to_shared_state()
 
-        self._emit(
-            "agent_status",
-            {
-                "node": "Orchestrator",
-                "status": "running",
-                "report_id": job.report_id,
-                "investigation_id": job.investigation_id,
-                "attempt": job.attempt,
-                "message": "Memulai investigasi laporan...",
-            },
-        )
-
         try:
-            self.graph.invoke(state, config)
-            snapshot = self.graph.get_state(config)
-            next_nodes = tuple(getattr(snapshot, "next", ()) or ())
+            _snapshot, next_nodes = run_graph_with_events(
+                self.graph,
+                state,
+                config,
+                job.report_id,
+                self._emit,
+                investigation_id=job.investigation_id,
+                attempt=job.attempt,
+            )
 
             if next_nodes == (HITL_GATE,):
-                values = getattr(snapshot, "values", {}) or {}
-                proposed = values.get("proposed_actions") or []
-                first = proposed[0] if proposed else {}
-                action_type = (
-                    first.get("action_type")
-                    if isinstance(first, dict)
-                    else getattr(first, "action_type", "GENERATE_REPORT")
-                )
-                self._emit(
-                    "hitl_approval_required",
-                    {
-                        "report_id": job.report_id,
-                        "approval_id": approval_id(job.report_id),
-                        "proposed_action": action_type or "GENERATE_REPORT",
-                    },
-                )
                 return WorkerResult(
                     status="awaiting_approval",
                     job_id=job.job_id,
@@ -212,15 +190,6 @@ class InvestigationWorker:
                     thread_id=thread_id,
                 )
 
-            self._emit(
-                "agent_status",
-                {
-                    "node": "Pipeline",
-                    "status": "completed",
-                    "report_id": job.report_id,
-                    "investigation_id": job.investigation_id,
-                },
-            )
             return WorkerResult(
                 status="completed",
                 job_id=job.job_id,
@@ -309,12 +278,20 @@ def main() -> None:
     with create_checkpointer() as (saver, info):
         logger.info("Checkpointer initialized: %s", info.as_dict())
         graph = build_graph(checkpointer=saver)
+        on_event = None
+        if sse_redis_enabled():
+            def _publish_sse(event_name: str, payload: dict[str, Any]) -> None:
+                publish_redis_event(redis_client, event_name, payload)
+
+            on_event = _publish_sse
+
         worker = InvestigationWorker(
             redis_client=redis_client,
             graph=graph,
             queue_name=cfg["queue_name"],
             dead_letter_queue=cfg["dead_letter_queue"],
             retry_base_delay=float(os.getenv("WORKER_RETRY_BASE_DELAY", "1.0")),
+            on_event=on_event,
         )
 
         def _handle_signal(_signum: int, _frame: Any) -> None:

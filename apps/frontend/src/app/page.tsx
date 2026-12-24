@@ -147,7 +147,8 @@ export default function Home(): React.JSX.Element {
       <footer className="border-t border-pulih-border bg-pulih-bg">
         <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-6 text-xs text-pulih-muted sm:flex-row sm:items-center sm:justify-between md:px-8">
           <span>PULIH · Agentic Digital Incident Response Platform</span>
-          <span>Deep Navy · Sky Blue · Emerald Mint</span>
+          <span>Nama Tim : Teampatech
+          </span>
         </div>
       </footer>
     </main>
